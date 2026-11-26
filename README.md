@@ -53,6 +53,7 @@ detox undo          # actually, no
 | `pkg-cache` | Global caches of npm, yarn, pnpm, bun, cargo, go, gradle, maven, pip, uv, SwiftPM, CocoaPods, composer, NuGet, pub | a download |
 | `docker` | Unused containers, images and build caches — **never volumes** | a download |
 | `xcode` | DerivedData, DeviceSupport (iOS/watchOS/tvOS), simulator caches | a build |
+| `app-cache` | Chromium caches Electron apps and Chrome keep in Application Support (`Cache`, `Code Cache`, `GPUCache`, Service Worker caches) — only inside a real Chromium profile | nothing |
 | `code` | Your projects' build dirs **trimmed, not removed**: `cargo sweep` (or stale profiles and incremental sessions), `node_modules/.cache`, `.next/cache`, `.turbo`, Python and Zig caches, then `pnpm store prune`, `uv cache prune`, `npm cache verify`, `cargo cache --autoclean`, `go clean -testcache` when installed. Stale = untouched for 14 days, or `-o DAYS` | a build |
 | `xcode-archives` | Release archives and the dSYMs of builds you shipped — **left out of `all`** | your data |
 | `trash` | `~/.Trash` | your data |
@@ -123,6 +124,24 @@ confirms, `esc`/`q` cancels. Confirmations are a `No / Yes` switch (`y`/`n`
 work too). With `--yes`, `--json` or outside a terminal nothing is shown and
 the command line is the only input — a script that names no target gets an
 error, never a default cleanup.
+
+### Keeping the machine alive
+
+When the Mac struggles it is usually memory, not disk. These go straight at it:
+
+| Command | What it does |
+|---|---|
+| `detox doctor` | Vitals (memory pressure, swap, disk, uptime, battery) and every finding with the command that fixes it — restart advice when swap piled up over days, apps holding a big share of RAM, CPU hogs, missing Full Disk Access (`--fix` opens the setting) |
+| `detox top` | Live memory and CPU by application, refreshed every 2 s; Enter quits the one under the cursor |
+| `detox ram --quit` | Tick the apps to quit; they are asked to quit like the Dock does, so they can save |
+| `detox ram --dev` | Language servers, dev servers, build daemons and VMs still running; those whose editor is gone come pre-ticked |
+| `detox agents login` | Stop apps from opening at login (Notion, Nextcloud…); prints the command that puts each back |
+| `detox watch on` | A launchd agent checks every 15 min and sends a notification when the disk fills, memory pressure rises or swap is full |
+| `detox sys exclude-builds` | Keeps every `target`, `node_modules`… out of Time Machine (sticky exclusion, no sudo) |
+
+`sys dns`, `sys spotlight` and `sys memory` offer to rerun themselves with
+`sudo` instead of telling you to retype them. Launched with `-n`, the menu
+offers to run each preview for real right after.
 
 ### Global options
 
@@ -759,10 +778,10 @@ chance to protect anything. That shapes what it is allowed to do:
 src/
 ├── main.rs            # Entry point, exit code
 ├── cli.rs             # Command-line definition (clap)
-├── app.rs             # Command dispatch and rendering (text / JSON)
 ├── config.rs          # Exclusions, disposal mode, defaults
 ├── format.rs          # Human-readable sizes, durations, dates, paths
 ├── ui.rs              # Colours, progress bars, confirmations
+├── app/               # One view per command (info, clean, files, memory, health…)
 ├── tui.rs             # Menu, checklists, yes / no switch (raw mode via stty)
 ├── sys/               # System access
 │   ├── cmd.rs         #   Running external commands
@@ -783,7 +802,7 @@ src/
     └── scan.rs        #   Applications and large files
 ```
 
-Tasks return serialisable structures; `app.rs` alone decides how they look.
+Tasks return serialisable structures; `app/` alone decides how they look.
 That is what makes `--json` work on every command without duplicating a single
 line of logic, and what lets the slow loops report progress.
 

@@ -15,6 +15,78 @@ pub struct Machine {
     pub swap: Swap,
     pub disk: Option<Disk>,
     pub uptime: String,
+    /// Whole days since boot.
+    pub uptime_days: u64,
+    pub battery: Option<Battery>,
+}
+
+/// How hard macOS is squeezing memory: the kernel's own verdict, which is what
+/// decides when it starts compressing and swapping.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pressure {
+    Normal,
+    Warn,
+    Critical,
+    #[default]
+    Unknown,
+}
+
+impl Pressure {
+    pub fn collect() -> Self {
+        match cmd::sysctl("kern.memorystatus_vm_pressure_level").as_deref() {
+            Some("1") => Self::Normal,
+            Some("2") => Self::Warn,
+            Some("4") => Self::Critical,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Warn => "warning — macOS is compressing and swapping",
+            Self::Critical => "critical — apps are being frozen",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Battery wear, from the SMC as `ioreg` reports it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Battery {
+    pub cycles: u64,
+    pub design_cycles: u64,
+    /// Capacity left, as a share of the design capacity.
+    pub health_percent: u8,
+    pub charge_percent: u8,
+    pub plugged: bool,
+}
+
+impl Battery {
+    pub fn collect() -> Option<Self> {
+        let out = cmd::run("ioreg", &["-rn", "AppleSmartBattery"]).ok()?;
+        let text = out.stdout;
+        let number = |key: &str| -> Option<u64> {
+            let rest = text
+                .split(&format!("\"{key}\"="))
+                .nth(1)
+                .or_else(|| text.split(&format!("\"{key}\" = ")).nth(1))?;
+            rest.split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse()
+                .ok()
+        };
+        let design = number("DesignCapacity")?;
+        let max = number("AppleRawMaxCapacity")?;
+        Some(Self {
+            cycles: number("CycleCount").unwrap_or(0),
+            design_cycles: number("DesignCycleCount9C").unwrap_or(1000),
+            health_percent: (max * 100 / design.max(1)).min(100) as u8,
+            charge_percent: number("CurrentCapacity").unwrap_or(0).min(100) as u8,
+            plugged: text.contains("\"ExternalConnected\" = Yes"),
+        })
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -23,6 +95,9 @@ pub struct Memory {
     pub used: u64,
     pub free: u64,
     pub inactive: u64,
+    /// Held by the memory compressor.
+    pub compressed: u64,
+    pub pressure: Pressure,
 }
 
 /// Swap file usage.
@@ -95,8 +170,12 @@ impl Machine {
                 .unwrap_or(0),
             memory: Memory::collect(),
             swap: Swap::collect(),
-            disk: Disk::collect("/"),
+            // `/` is the sealed system snapshot: its "used" is macOS alone.
+            // Your files live on the Data volume of the same container.
+            disk: Disk::collect("/System/Volumes/Data").or_else(|| Disk::collect("/")),
             uptime: uptime(),
+            uptime_days: uptime_days(),
+            battery: Battery::collect(),
         }
     }
 }
@@ -122,6 +201,22 @@ fn os_version() -> (String, String) {
     }
 
     (format!("{name} {version}").trim().to_string(), build)
+}
+
+fn uptime_days() -> u64 {
+    // `{ sec = 1794776939, usec = 255056 } Sun Nov 15 …`
+    cmd::sysctl("kern.boottime")
+        .and_then(|raw| {
+            raw.split("sec = ")
+                .nth(1)?
+                .split(',')
+                .next()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .map(|boot| crate::format::epoch_now().saturating_sub(boot) / 86_400)
+        .unwrap_or(0)
 }
 
 fn uptime() -> String {
@@ -188,6 +283,8 @@ impl Memory {
             used: active + wired + compressed,
             free,
             inactive,
+            compressed,
+            pressure: Pressure::collect(),
         }
     }
 }
@@ -212,12 +309,16 @@ impl Disk {
 
         let kb = |index: usize| -> u64 { fields[index].parse::<u64>().unwrap_or(0) * 1024 };
 
+        // APFS volumes share their container: what one volume reports as
+        // used leaves out the others, so used is whatever is not free.
+        let (total, free) = (kb(1), kb(3));
+        let used = total.saturating_sub(free);
         Some(Self {
             mount: fields.last().unwrap_or(&mount).to_string(),
-            total: kb(1),
-            used: kb(2),
-            free: kb(3),
-            used_percent: fields[4].trim_end_matches('%').parse().unwrap_or(0),
+            total,
+            used,
+            free,
+            used_percent: (used * 100).checked_div(total).unwrap_or(0) as u8,
         })
     }
 }

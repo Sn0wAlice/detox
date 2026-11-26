@@ -5,13 +5,16 @@ pub mod clean;
 pub mod code;
 pub mod dev;
 pub mod docker;
+pub mod health;
 pub mod journal;
+pub mod login;
 pub mod maintenance;
 pub mod orphans;
 pub mod ram;
 pub mod scan;
 pub mod schedule;
 pub mod sizes;
+pub mod watch;
 
 use serde::Serialize;
 

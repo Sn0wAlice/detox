@@ -80,6 +80,8 @@ pub enum TargetArg {
     Cache,
     /// Caches of sandboxed applications (`~/Library/Containers`).
     ContainerCache,
+    /// Electron apps and Chrome: Cache, Code Cache, GPUCache… in Application Support.
+    AppCache,
     /// Global caches of the package managers (npm, cargo, gradle…).
     PkgCache,
     /// User trash (`~/.Trash`).
@@ -115,6 +117,7 @@ impl TargetArg {
             TargetArg::All => None,
             TargetArg::Cache => Some(Target::Cache),
             TargetArg::ContainerCache => Some(Target::ContainerCache),
+            TargetArg::AppCache => Some(Target::AppCache),
             TargetArg::PkgCache => Some(Target::PkgCache),
             TargetArg::Trash => Some(Target::Trash),
             TargetArg::TrashAll => Some(Target::TrashAll),
@@ -157,6 +160,23 @@ impl TargetArg {
 pub enum Command {
     /// Machine summary and reclaimable space.
     Info,
+
+    /// What is wrong with the machine right now, and the command for each.
+    Doctor {
+        /// Open the Full Disk Access settings when it is missing.
+        #[arg(long)]
+        fix: bool,
+    },
+
+    /// Live memory and CPU by application; Enter quits the one selected.
+    Top,
+
+    /// Notify when the disk fills up or memory runs out (checks every 15 min).
+    Watch {
+        /// `on`, `off`; leave it out to show the state.
+        #[arg(value_name = "STATE")]
+        state: Option<WatchState>,
+    },
 
     /// Measure reclaimable space without deleting anything.
     Scan {
@@ -214,6 +234,14 @@ pub enum Command {
         /// Hide groups below this size.
         #[arg(short, long, value_name = "SIZE", default_value = "0", value_parser = format::parse_size)]
         min: u64,
+
+        /// Pick applications to quit (they can save first).
+        #[arg(long, conflicts_with = "dev")]
+        quit: bool,
+
+        /// Developer tools still running: language servers, dev servers, daemons, VMs.
+        #[arg(long)]
+        dev: bool,
     },
 
     /// Detail the processes of one application.
@@ -455,6 +483,13 @@ pub enum AgentCommand {
         #[command(flatten)]
         selection: Selection,
     },
+
+    /// Stop apps from opening at login (none named: pick from a list).
+    Login {
+        /// Login item names, as System Settings shows them.
+        #[arg(value_name = "NAME")]
+        names: Vec<String>,
+    },
 }
 
 /// Agent selection: explicit labels, or every third-party agent.
@@ -473,6 +508,15 @@ pub struct Selection {
     pub scope: Option<Scope>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum WatchState {
+    On,
+    Off,
+    /// One check, as the agent runs it.
+    #[value(hide = true)]
+    Check,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum SysCommand {
     /// Flush the DNS cache (sudo).
@@ -485,6 +529,8 @@ pub enum SysCommand {
     Snapshots,
     /// Delete simulator devices whose runtime is gone.
     Simulators,
+    /// Keep project build dirs out of Time Machine (target, node_modules…).
+    ExcludeBuilds,
     /// List available macOS updates.
     Updates,
 }

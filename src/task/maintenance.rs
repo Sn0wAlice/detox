@@ -113,6 +113,60 @@ pub fn prune_simulators(ctx: &Ctx) -> Outcome {
     }
 }
 
+/// Keeps every project build directory out of Time Machine.
+///
+/// A sticky exclusion (`tmutil addexclusion`, no `-p`): an attribute on the
+/// directory itself, so it needs no sudo and follows the directory around.
+/// Backing up `target` and `node_modules` costs hours and gigabytes for
+/// nothing a build cannot remake.
+pub fn exclude_builds(ctx: &Ctx) -> Outcome {
+    let action = "Build dirs out of Time Machine";
+    if !cmd::exists("tmutil") {
+        return Outcome::skipped(action, "tmutil is not available");
+    }
+    let filter = super::dev::Filter {
+        root: crate::sys::fsx::home(),
+        max_depth: 8,
+        min_age_days: 0,
+        languages: Vec::new(),
+    };
+    let dirs: Vec<String> = super::dev::candidates(&filter, &|_| {})
+        .into_iter()
+        .map(|residue| residue.path.to_string_lossy().into_owned())
+        .collect();
+    if dirs.is_empty() {
+        return Outcome::skipped(action, "no build directory found");
+    }
+
+    // `[Excluded]  /path` or `[Included]  /path`, one line per argument.
+    let todo: Vec<String> = cmd::run("tmutil", &[&["isexcluded".to_string()][..], &dirs].concat())
+        .map(|out| {
+            out.stdout
+                .lines()
+                .filter_map(|line| line.strip_prefix("[Included]"))
+                .map(|path| path.trim().to_string())
+                .collect()
+        })
+        .unwrap_or(dirs.clone());
+    let already = dirs.len() - todo.len();
+    if todo.is_empty() {
+        return Outcome::skipped(action, format!("all {already} already excluded"));
+    }
+    let summary = format!("{} newly excluded, {already} already were", todo.len());
+    if ctx.dry_run {
+        return Outcome::new(action, Status::Simulated).with(summary);
+    }
+    match cmd::run(
+        "tmutil",
+        &[&["addexclusion".to_string()][..], &todo].concat(),
+    ) {
+        Ok(_) => Outcome::ok(action, false)
+            .with(summary)
+            .with("undo one: tmutil removeexclusion <DIR>"),
+        Err(err) => Outcome::failed(action, err),
+    }
+}
+
 /// Lists available macOS updates (read only).
 pub fn check_updates() -> Outcome {
     let action = "macOS updates";

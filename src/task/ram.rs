@@ -588,6 +588,123 @@ pub fn kill(group: &Group, force: bool, dry_run: bool) -> Killed {
     report
 }
 
+/// Asks an application to quit, the way the Dock does: it can save first.
+/// Groups without a bundle, or that refuse, get SIGTERM.
+pub fn quit(group: &Group, dry_run: bool) -> Killed {
+    let id = group.bundle.as_deref().and_then(super::orphans::bundle_id);
+    if let (Some(id), false) = (&id, dry_run) {
+        let script = format!("tell application id \"{}\" to quit", id.replace('"', ""));
+        if cmd::run("osascript", &["-e", &script]).is_ok() {
+            // Quitting is asynchronous; give it a moment before judging.
+            std::thread::sleep(Duration::from_secs(2));
+            let alive: Vec<u32> = group
+                .processes
+                .iter()
+                .map(|p| p.pid)
+                .filter(|p| is_alive(*p))
+                .collect();
+            if alive.is_empty() {
+                return Killed {
+                    group: group.name.clone(),
+                    signal: "quit",
+                    bytes: group.bytes,
+                    terminated: group.processes.iter().map(|p| p.pid).collect(),
+                    survived: Vec::new(),
+                    errors: Vec::new(),
+                };
+            }
+        }
+    }
+    kill(group, false, dry_run)
+}
+
+/// A developer tool still running: language servers, dev servers, build
+/// daemons, VMs. They outlive the editor or terminal that started them.
+#[derive(Debug, Clone, Serialize)]
+pub struct DevProcess {
+    pub what: &'static str,
+    pub process: Process,
+    /// Its parent is gone (re-parented to launchd): nobody is using it.
+    pub orphaned: bool,
+    /// Daemons are meant to run detached, so `orphaned` says nothing there.
+    pub daemon: bool,
+}
+
+/// `(needle, label, daemon)`: matched against the executable name, then the
+/// command line.
+const DEV_TOOLS: &[(&str, &str, bool)] = &[
+    ("rust-analyzer", "Rust language server", false),
+    ("gopls", "Go language server", false),
+    ("clangd", "C/C++ language server", false),
+    ("sourcekit-lsp", "Swift language server", false),
+    ("tsserver", "TypeScript server", false),
+    ("typescript-language-server", "TypeScript server", false),
+    ("eslintServer", "ESLint server", false),
+    ("tailwindcss-language-server", "Tailwind server", false),
+    ("pyright", "Python language server", false),
+    ("pylance", "Python language server", false),
+    ("jdtls", "Java language server", false),
+    ("next dev", "Next.js dev server", false),
+    ("next-server", "Next.js dev server", false),
+    ("vite", "Vite dev server", false),
+    ("webpack", "webpack", false),
+    ("esbuild", "esbuild", false),
+    ("wrangler", "Wrangler dev", false),
+    ("cargo-watch", "cargo watch", false),
+    ("GradleDaemon", "Gradle daemon", true),
+    ("KotlinCompileDaemon", "Kotlin daemon", true),
+    ("watchman", "Watchman", true),
+    ("sccache", "sccache", true),
+    ("limactl", "Lima / Colima VM", true),
+    ("qemu-system", "QEMU VM", true),
+    ("com.docker.virtualization", "Docker VM", true),
+    ("com.docker.backend", "Docker backend", true),
+];
+
+/// Every developer tool running now, the largest first. The processes that
+/// run this very command are never listed: stopping them would stop it.
+pub fn dev_processes() -> Vec<DevProcess> {
+    let processes = running_processes();
+    let lines = command_lines();
+    let parents: HashMap<u32, u32> = processes.iter().map(|p| (p.pid, p.ppid)).collect();
+    let mut mine = HashSet::from([std::process::id()]);
+    let mut current = std::process::id();
+    while let Some(&parent) = parents.get(&current) {
+        if parent <= 1 || !mine.insert(parent) {
+            break;
+        }
+        current = parent;
+    }
+
+    let mut found: Vec<DevProcess> = processes
+        .into_iter()
+        .filter(|process| !mine.contains(&process.pid))
+        .filter_map(|mut process| {
+            let args = lines.get(&process.pid).map(String::as_str).unwrap_or("");
+            let (_, what, daemon) = DEV_TOOLS
+                .iter()
+                .find(|(needle, _, _)| process.name.contains(needle) || args.contains(needle))?;
+            process.args = Some(args.to_string());
+            Some(DevProcess {
+                what,
+                orphaned: process.ppid == 1,
+                daemon: *daemon,
+                process,
+            })
+        })
+        .collect();
+    found.sort_by_key(|dev| std::cmp::Reverse(dev.process.bytes));
+    found
+}
+
+/// Stops one process with SIGTERM.
+pub fn stop(pid: u32, dry_run: bool) -> Result<(), String> {
+    if dry_run {
+        return Ok(());
+    }
+    cmd::run("kill", &["-TERM", &pid.to_string()]).map(|_| ())
+}
+
 /// True when the process still exists.
 fn is_alive(pid: u32) -> bool {
     cmd::run("kill", &["-0", &pid.to_string()]).is_ok()

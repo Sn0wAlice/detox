@@ -47,6 +47,8 @@ pub enum Target {
     Cache,
     /// Caches of sandboxed applications (`~/Library/Containers`).
     ContainerCache,
+    /// Chromium caches kept in Application Support (Electron apps, Chrome).
+    AppCache,
     /// Global caches of the package managers (npm, cargo, gradle…).
     PkgCache,
     /// User trash (`~/.Trash`).
@@ -80,9 +82,10 @@ impl Target {
     ///
     /// Anything holding data the user cannot get back for free is left out:
     /// simulators and iOS backups have to be named.
-    pub const DEFAULT: [Target; 11] = [
+    pub const DEFAULT: [Target; 12] = [
         Target::Cache,
         Target::ContainerCache,
+        Target::AppCache,
         Target::PkgCache,
         Target::Trash,
         Target::TrashAll,
@@ -95,9 +98,10 @@ impl Target {
     ];
 
     /// Every target that can be named on the command line.
-    pub const EVERY: [Target; 15] = [
+    pub const EVERY: [Target; 16] = [
         Target::Cache,
         Target::ContainerCache,
+        Target::AppCache,
         Target::PkgCache,
         Target::Trash,
         Target::TrashAll,
@@ -126,6 +130,7 @@ impl Target {
         match self {
             Target::Cache => "User caches",
             Target::ContainerCache => "Sandboxed app caches",
+            Target::AppCache => "Electron & Chrome caches",
             Target::PkgCache => "Package manager caches",
             Target::Trash => "Trash",
             Target::TrashAll => "Trash (all volumes)",
@@ -147,6 +152,7 @@ impl Target {
         match self {
             Target::Cache => "cache",
             Target::ContainerCache => "container-cache",
+            Target::AppCache => "app-cache",
             Target::PkgCache => "pkg-cache",
             Target::Trash => "trash",
             Target::TrashAll => "trash-all",
@@ -181,6 +187,7 @@ impl Target {
         match self {
             Target::Cache
             | Target::ContainerCache
+            | Target::AppCache
             | Target::Logs
             | Target::DsStore
             | Target::Homebrew => Risk::Cache,
@@ -216,6 +223,7 @@ impl Target {
         match self {
             Target::Cache => Strategy::Dirs(vec![fsx::home_join("Library/Caches")]),
             Target::ContainerCache => Strategy::Dirs(container_caches()),
+            Target::AppCache => Strategy::Dirs(chromium_caches()),
             Target::PkgCache => Strategy::Dirs(package_caches()),
             Target::Trash => Strategy::Dirs(vec![fsx::home_join(".Trash")]),
             Target::TrashAll => Strategy::Dirs(all_trashes()),
@@ -335,6 +343,60 @@ fn container_caches() -> Vec<PathBuf> {
         }
     }
     dirs
+}
+
+/// Caches Chromium keeps next to its profile, in Application Support rather
+/// than `~/Library/Caches`: every Electron app (Discord, Slack, VS Code,
+/// Notion, Claude…) and Chrome itself. Only directories inside a real
+/// Chromium profile — one holding `Preferences` or `Local Storage` — count,
+/// so a folder that merely happens to be called `Cache` is left alone.
+fn chromium_caches() -> Vec<PathBuf> {
+    const NAMES: [&str; 10] = [
+        "Cache",
+        "Code Cache",
+        "GPUCache",
+        "DawnCache",
+        "DawnGraphiteCache",
+        "DawnWebGPUCache",
+        "GrShaderCache",
+        "ShaderCache",
+        "Service Worker/CacheStorage",
+        "Service Worker/ScriptCache",
+    ];
+    fn visit(dir: &std::path::Path, depth: usize, found: &mut Vec<PathBuf>) {
+        let profile = dir.join("Preferences").is_file() || dir.join("Local Storage").is_dir();
+        if profile {
+            found.extend(
+                NAMES
+                    .iter()
+                    .map(|name| dir.join(name))
+                    .filter(|p| p.is_dir()),
+            );
+        }
+        if depth == 0 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let cache = profile
+                && NAMES
+                    .iter()
+                    .any(|n| n.split('/').next() == Some(name.as_str()));
+            if !cache && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                visit(&entry.path(), depth - 1, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    visit(
+        &fsx::home_join("Library/Application Support"),
+        4,
+        &mut found,
+    );
+    found
 }
 
 /// User trash plus the trash of every mounted volume — the current user's own,
@@ -469,7 +531,7 @@ pub fn measure(target: Target, min_age_days: u64) -> Measure {
             Err(reason) => Measure::unavailable(target, reason),
         },
         Strategy::Code => {
-            let sweeps = code::plan(code::threshold(min_age_days));
+            let sweeps = code::plan(code::threshold(min_age_days), &|_| {});
             let bytes = sweeps.iter().map(code::Sweep::bytes).sum();
             let mut measure = Measure::new(target, bytes, sweeps.len(), 0);
             measure.entries = sweeps
@@ -498,9 +560,12 @@ pub fn measure(target: Target, min_age_days: u64) -> Measure {
 /// corrupted profile, and the memory snapshot already knows exactly who is
 /// running — so this costs one existing call and no new dependency.
 pub fn running_conflicts(targets: &[Target]) -> Vec<String> {
-    let touches_caches = targets
-        .iter()
-        .any(|target| matches!(target, Target::Cache | Target::ContainerCache));
+    let touches_caches = targets.iter().any(|target| {
+        matches!(
+            target,
+            Target::Cache | Target::ContainerCache | Target::AppCache
+        )
+    });
     if !touches_caches {
         return Vec::new();
     }
@@ -516,7 +581,10 @@ pub fn running_conflicts(targets: &[Target]) -> Vec<String> {
             continue;
         };
 
-        let has_cache = fsx::home_join("Library/Caches").join(&id).is_dir()
+        let support = fsx::home_join("Library/Application Support").join(&group.name);
+        let has_cache = support.join("Cache").is_dir()
+            || support.join("Code Cache").is_dir()
+            || fsx::home_join("Library/Caches").join(&id).is_dir()
             || fsx::home_join("Library/Containers")
                 .join(&id)
                 .join("Data/Library/Caches")
@@ -602,13 +670,32 @@ fn clean_code(target: Target, policy: &Policy, ctx: &Ctx) -> Cleaned {
     let mut failed = Vec::new();
     let mut planned = 0;
 
-    for sweep in code::plan(days) {
+    let log = |line: String| ctx.printer.log(line);
+    log(format!("finding projects under ~ (stale = {days}+ day(s))"));
+    let sweeps = code::plan(days, &log);
+    log(format!(
+        "{} project(s) with something to trim",
+        sweeps.len()
+    ));
+    for sweep in sweeps {
         if policy.excludes.blocks(&sweep.dir) {
             removal.excluded += 1;
             continue;
         }
         let project = format::tilde(&sweep.project);
         if sweep.commands.is_empty() {
+            for (path, bytes) in &sweep.paths {
+                let verb = if ctx.dry_run {
+                    "would remove"
+                } else {
+                    "removing"
+                };
+                log(format!(
+                    "{verb} {} ({})",
+                    format::tilde(path),
+                    format::size(*bytes)
+                ));
+            }
             let paths: Vec<PathBuf> = sweep.paths.iter().map(|(p, _)| p.clone()).collect();
             let sizes: Vec<Option<u64>> = sweep.paths.iter().map(|(_, b)| Some(*b)).collect();
             removal.merge(fsx::remove_measured(&paths, &sizes, policy));
@@ -621,8 +708,12 @@ fn clean_code(target: Target, policy: &Policy, ctx: &Ctx) -> Cleaned {
             if ctx.dry_run {
                 continue;
             }
+            log(format!("{project}: {}", command.join(" ")));
             match code::run(command, &sweep.project, &sweep.dir) {
-                Ok(freed) => tool_freed += freed,
+                Ok(freed) => {
+                    log(format!("  freed {}", format::size(freed)));
+                    tool_freed += freed;
+                }
                 Err(err) => failed.push(err),
             }
         }
@@ -638,8 +729,16 @@ fn clean_code(target: Target, policy: &Policy, ctx: &Ctx) -> Cleaned {
         if ctx.dry_run {
             continue;
         }
+        log(format!(
+            "{} (in {})",
+            prune.command.join(" "),
+            format::tilde(&prune.dir)
+        ));
         match code::run(&prune.command, &fsx::home(), &prune.dir) {
-            Ok(freed) => tool_freed += freed,
+            Ok(freed) => {
+                log(format!("  freed {}", format::size(freed)));
+                tool_freed += freed;
+            }
             Err(err) => failed.push(err),
         }
     }

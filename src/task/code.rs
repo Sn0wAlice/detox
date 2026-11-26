@@ -46,7 +46,8 @@ pub fn threshold(min_age_days: u64) -> u64 {
 }
 
 /// Every project under the home directory and what sweeping it removes.
-pub fn plan(days: u64) -> Vec<Sweep> {
+/// `log` hears about each project as it is looked at.
+pub fn plan(days: u64, log: &(dyn Fn(String) + Sync)) -> Vec<Sweep> {
     let filter = dev::Filter {
         root: fsx::home(),
         max_depth: 8,
@@ -58,7 +59,15 @@ pub fn plan(days: u64) -> Vec<Sweep> {
 
     let mut sweeps: Vec<Sweep> = crate::sys::par::map(
         &dev::candidates(&filter, &|_| {}),
-        |residue| sweep_of(residue, days, cargo_sweep),
+        |residue| {
+            log(format!(
+                "looking at {} ({} {})",
+                crate::format::tilde(&residue.project),
+                residue.language,
+                residue.kind
+            ));
+            sweep_of(residue, days, cargo_sweep)
+        },
         |_, _| {},
     )
     .into_iter()

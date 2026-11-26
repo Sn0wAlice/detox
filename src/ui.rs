@@ -110,6 +110,14 @@ impl Printer {
         self.line(format!("{} {}", self.paint(BLUE, "–"), text.as_ref()));
     }
 
+    /// Live log of long work, on stderr above the progress bar.
+    pub fn log(&self, text: impl AsRef<str>) {
+        if !self.quiet {
+            let clear = if self.animated { CLEAR_LINE } else { "" };
+            eprintln!("{clear}  {}", self.dim(&format!("› {}", text.as_ref())));
+        }
+    }
+
     /// Warning: always shown, on stderr.
     pub fn warn(&self, text: impl AsRef<str>) {
         eprintln!("{} {}", self.paint(YELLOW, "!"), text.as_ref());

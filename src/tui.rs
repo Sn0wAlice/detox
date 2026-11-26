@@ -15,6 +15,7 @@ pub fn available() -> bool {
 }
 
 /// One line of a list: what it is, and a dimmed detail on the right.
+#[derive(Clone)]
 pub struct Row {
     pub label: String,
     pub detail: String,
@@ -104,6 +105,19 @@ impl Raw {
         }
     }
 
+    /// A key, or `None` once `tenths` of a second passed without one.
+    fn poll(&mut self, tenths: u8) -> Option<Key> {
+        stty(&self.tty, &["min", "0", "time", &tenths.to_string()])?;
+        let mut buf = [0u8; 8];
+        let key = match self.tty.read(&mut buf) {
+            Ok(0) => None,
+            Err(_) => Some(Key::Cancel),
+            Ok(n) => Some(Key::parse(&buf[..n])),
+        };
+        stty(&self.tty, &["min", "1", "time", "0"]);
+        key
+    }
+
     /// Rows and columns, with a sane fallback.
     fn size(&self) -> (usize, usize) {
         stty(&self.tty, &["size"])
@@ -191,7 +205,15 @@ fn settle(style: &Style, title: &str, answer: &str) {
 /// Checkboxes. Returns the new state, or `None` when cancelled.
 pub fn checklist(title: &str, rows: &[Row], checked: Vec<bool>, color: bool) -> Option<Vec<bool>> {
     let style = Style(color);
-    let result = list(title, rows, Some(checked), &style).map(|(_, state)| state);
+    let result = list(
+        title,
+        Vec::new(),
+        rows.to_vec(),
+        Some(checked),
+        &style,
+        None,
+    )
+    .map(|(_, state)| state);
     let answer = match &result {
         None => "cancelled".to_string(),
         Some(state) => format!(
@@ -207,19 +229,36 @@ pub fn checklist(title: &str, rows: &[Row], checked: Vec<bool>, color: bool) -> 
 /// A menu. Returns the chosen position, or `None` when cancelled.
 pub fn menu(title: &str, rows: &[Row], color: bool) -> Option<usize> {
     let style = Style(color);
-    let result = list(title, rows, None, &style).map(|(cursor, _)| cursor);
+    let result =
+        list(title, Vec::new(), rows.to_vec(), None, &style, None).map(|(cursor, _)| cursor);
     let answer = result.map_or("cancelled", |i| rows[i].label.as_str());
     settle(&style, title, answer);
     result
 }
 
+/// A menu that redraws itself every two seconds from `refresh`: header
+/// lines, then rows. Enter returns the row under the cursor, `q` or Esc `None`.
+pub fn live(
+    title: &str,
+    mut refresh: impl FnMut() -> (Vec<String>, Vec<Row>),
+    color: bool,
+) -> Option<usize> {
+    let style = Style(color);
+    let (header, rows) = refresh();
+    list(title, header, rows, None, &style, Some(&mut refresh)).map(|(cursor, _)| cursor)
+}
+
+type Refresh<'a> = &'a mut dyn FnMut() -> (Vec<String>, Vec<Row>);
+
 fn list(
     title: &str,
-    rows: &[Row],
+    mut header: Vec<String>,
+    mut rows: Vec<Row>,
     checked: Option<Vec<bool>>,
     style: &Style,
+    mut refresh: Option<Refresh>,
 ) -> Option<(usize, Vec<bool>)> {
-    if rows.is_empty() {
+    if rows.is_empty() && refresh.is_none() {
         return None;
     }
     let mut raw = Raw::enter()?;
@@ -230,7 +269,11 @@ fn list(
 
     loop {
         let (term_rows, cols) = raw.size();
-        let height = rows.len().min(term_rows.saturating_sub(5).max(3));
+        cursor = cursor.min(rows.len().saturating_sub(1));
+        let height = rows
+            .len()
+            .min(term_rows.saturating_sub(5 + header.len()).max(3))
+            .max(1);
         if cursor < offset {
             offset = cursor;
         }
@@ -249,13 +292,18 @@ fn list(
 
         let help = if boxes {
             "↑↓ move · space toggle · a all/none · enter confirm · esc cancel"
+        } else if refresh.is_some() {
+            "live · ↑↓ move · enter act on it · q quit"
         } else {
             "↑↓ move · enter choose · esc cancel"
         };
-        let mut lines = vec![
-            format!("{} {}", style.mark(), style.bold(title)),
-            style.dim(&format!("  {}", truncate(help, cols.saturating_sub(3)))),
-        ];
+        let mut lines = vec![format!("{} {}", style.mark(), style.bold(title))];
+        lines.extend(
+            header
+                .iter()
+                .map(|line| format!("  {}", truncate(line, cols.saturating_sub(3)))),
+        );
+        lines.push(style.dim(&format!("  {}", truncate(help, cols.saturating_sub(3)))));
 
         for (i, row) in rows.iter().enumerate().skip(offset).take(height) {
             let here = i == cursor;
@@ -294,8 +342,24 @@ fn list(
         }
         raw.draw(&lines);
 
+        let key = match refresh.as_mut() {
+            Some(source) => match raw.poll(20) {
+                Some(key) => key,
+                None => {
+                    (header, rows) = source();
+                    continue;
+                }
+            },
+            None => raw.key(),
+        };
+        if rows.is_empty() {
+            if matches!(key, Key::Cancel | Key::Char('q')) {
+                return None;
+            }
+            continue;
+        }
         let last = rows.len() - 1;
-        match raw.key() {
+        match key {
             Key::Up | Key::Char('k') => cursor = if cursor == 0 { last } else { cursor - 1 },
             Key::Down | Key::Char('j') | Key::Tab => {
                 cursor = if cursor == last { 0 } else { cursor + 1 }
@@ -363,6 +427,15 @@ pub fn confirm(question: &str, yes: &str, no: &str, shortcuts: bool, color: bool
     drop(raw);
     settle(&style, question, if answer { yes } else { no });
     answer
+}
+
+/// Puts the terminal back after a crash mid-widget: raw mode and a hidden
+/// cursor would otherwise outlive the process.
+pub fn restore() {
+    if let Ok(tty) = File::options().read(true).write(true).open("/dev/tty") {
+        let _ = stty(&tty, &["sane"]);
+    }
+    eprint!("\x1b[?25h");
 }
 
 /// Waits for any key. Used between two actions of the menu.

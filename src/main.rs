@@ -19,6 +19,13 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    // `panic = "abort"` skips destructors, so the terminal is restored here.
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tui::restore();
+        default(info);
+    }));
+
     if app::run(cli::Cli::parse()) {
         ExitCode::SUCCESS
     } else {

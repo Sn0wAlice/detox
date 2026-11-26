@@ -62,6 +62,34 @@ pub fn save(measured: &[(PathBuf, u64)]) {
     }
 }
 
+fn totals_path() -> PathBuf {
+    std::env::temp_dir().join(format!("detox-mac-totals-{}.json", fsx::uid()))
+}
+
+/// Remembers each target's total, merged with what earlier scans measured.
+pub fn save_totals(totals: &[(&str, u64)]) {
+    let mut all = load_totals();
+    all.extend(
+        totals
+            .iter()
+            .map(|(slug, bytes)| (slug.to_string(), *bytes)),
+    );
+    if let Ok(text) = serde_json::to_string(&(format::epoch_now(), all)) {
+        let _ = std::fs::write(totals_path(), text);
+    }
+}
+
+/// Target totals from the scans of the last day. An estimate to choose by,
+/// never a figure to report: `clean` measures again.
+pub fn load_totals() -> HashMap<String, u64> {
+    std::fs::read_to_string(totals_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<(u64, HashMap<String, u64>)>(&text).ok())
+        .filter(|(epoch, _)| format::epoch_now().saturating_sub(*epoch) < 86_400)
+        .map(|(_, totals)| totals)
+        .unwrap_or_default()
+}
+
 /// Reads back the last scan, if it is recent enough to still mean anything.
 pub fn load() -> Sizes {
     let Ok(text) = std::fs::read_to_string(path()) else {

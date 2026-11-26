@@ -115,7 +115,7 @@ fn plist(program: &str, targets: &[Target], cadence: Cadence, hour: u32) -> Stri
 }
 
 /// XML has five characters that cannot appear raw; a path can hold all of them.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

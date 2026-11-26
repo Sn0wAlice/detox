@@ -1,0 +1,130 @@
+//! The watchdog: a `launchd` agent that checks the machine every 15 minutes
+//! and raises a macOS notification when it is about to suffer — disk nearly
+//! full, memory pressure high, swap full.
+
+use std::path::PathBuf;
+
+use super::health::{self, Level};
+use super::{Outcome, ram};
+use crate::format;
+use crate::sys::{cmd, fsx, machine::Machine};
+
+pub const LABEL: &str = "com.detox-mac.watch";
+/// Seconds between two checks.
+const EVERY: u32 = 900;
+/// The same alert is not repeated within this many seconds.
+const QUIET_FOR: u64 = 2 * 3600;
+
+pub fn plist_path() -> PathBuf {
+    fsx::home_join(&format!("Library/LaunchAgents/{LABEL}.plist"))
+}
+
+fn state_path() -> PathBuf {
+    super::journal::dir()
+        .parent()
+        .unwrap_or(&fsx::home())
+        .join("watch.last")
+}
+
+pub fn installed() -> bool {
+    plist_path().exists()
+}
+
+/// Installs (`on`) or removes the agent.
+pub fn set(on: bool, dry_run: bool) -> Outcome {
+    let path = plist_path();
+    let shown = format::tilde(&path);
+    if !on {
+        if !path.exists() {
+            return Outcome::skipped("Watchdog", "was not on");
+        }
+        if dry_run {
+            return Outcome::ok("Watchdog removed", true).with(shown);
+        }
+        let _ = cmd::run("launchctl", &["unload", "-w", &path.to_string_lossy()]);
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Outcome::ok("Watchdog removed", false).with(shown),
+            Err(err) => Outcome::failed("Watchdog", format!("{shown}: {err}")),
+        };
+    }
+
+    let Ok(program) = std::env::current_exe() else {
+        return Outcome::failed("Watchdog", "cannot find where this binary lives");
+    };
+    let program = super::schedule::escape(&program.to_string_lossy());
+    let body = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{program}</string>
+    <string>watch</string>
+    <string>check</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>{EVERY}</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>
+"#
+    );
+    if dry_run {
+        return Outcome::ok("Watchdog", true).with(format!("every {} min — {shown}", EVERY / 60));
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = cmd::run("launchctl", &["unload", "-w", &path.to_string_lossy()]);
+    if let Err(err) = std::fs::write(&path, body) {
+        return Outcome::failed("Watchdog", format!("{shown}: {err}"));
+    }
+    match cmd::run("launchctl", &["load", "-w", &path.to_string_lossy()]) {
+        Ok(_) => Outcome::ok("Watchdog on", false)
+            .with(format!(
+                "checks every {} min, notifies when it matters",
+                EVERY / 60
+            ))
+            .with(shown),
+        Err(err) => Outcome::failed("Watchdog", format!("launchctl refused it: {err}")),
+    }
+}
+
+/// One check: notifies about the worst finding, unless it was just said.
+pub fn check() {
+    let machine = Machine::collect();
+    let snapshot = ram::snapshot(false);
+    let findings = health::check(&machine, &snapshot, &[]);
+    let Some(worst) = findings.iter().find(|f| {
+        f.level == Level::Bad || f.text.contains("pressure") || f.text.contains("swap nearly")
+    }) else {
+        return;
+    };
+
+    let now = format::epoch_now();
+    let last = std::fs::read_to_string(state_path()).unwrap_or_default();
+    if let Some((epoch, text)) = last.split_once('\n') {
+        let recent = now.saturating_sub(epoch.parse().unwrap_or(0)) < QUIET_FOR;
+        if recent && text == worst.text {
+            return;
+        }
+    }
+    let _ = std::fs::create_dir_all(state_path().parent().unwrap_or(&fsx::home()));
+    let _ = std::fs::write(state_path(), format!("{now}\n{}", worst.text));
+
+    let body = match &worst.fix {
+        Some(fix) => format!("{} — {fix}", worst.text),
+        None => worst.text.clone(),
+    };
+    let script = format!(
+        "display notification \"{}\" with title \"detox\"",
+        body.replace(['"', '\\'], "")
+    );
+    let _ = cmd::run("osascript", &["-e", &script]);
+}
