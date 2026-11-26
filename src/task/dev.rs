@@ -321,7 +321,7 @@ impl Rule {
 
 /// Time since the directory — or its top-level content — was last modified: a
 /// `target` that was just compiled into is never considered old.
-fn age(path: &Path) -> Duration {
+pub fn age(path: &Path) -> Duration {
     // Falling back to the epoch here made anything unreadable look fifty
     // years idle, which clears every `--older-than` there is. A directory
     // that cannot be dated is not thereby stale: report it as untouched now

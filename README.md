@@ -53,6 +53,7 @@ detox undo          # actually, no
 | `pkg-cache` | Global caches of npm, yarn, pnpm, bun, cargo, go, gradle, maven, pip, uv, SwiftPM, CocoaPods, composer, NuGet, pub | a download |
 | `docker` | Unused containers, images and build caches — **never volumes** | a download |
 | `xcode` | DerivedData, DeviceSupport (iOS/watchOS/tvOS), simulator caches | a build |
+| `code` | Your projects' build dirs **trimmed, not removed**: `cargo sweep` (or stale profiles and incremental sessions), `node_modules/.cache`, `.next/cache`, `.turbo`, Python and Zig caches, then `pnpm store prune`, `uv cache prune`, `npm cache verify`, `cargo cache --autoclean`, `go clean -testcache` when installed. Stale = untouched for 14 days, or `-o DAYS` | a build |
 | `xcode-archives` | Release archives and the dSYMs of builds you shipped — **left out of `all`** | your data |
 | `trash` | `~/.Trash` | your data |
 | `trash-all` | `~/.Trash` plus your own trash on every mounted volume | your data |

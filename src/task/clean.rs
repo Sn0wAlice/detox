@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-use super::{Ctx, Status, docker};
+use super::{Ctx, Status, code, docker};
 use crate::format;
 use crate::sys::{
     cmd,
@@ -63,6 +63,8 @@ pub enum Target {
     Docker,
     /// Xcode build data: DerivedData, DeviceSupport, simulator caches.
     Xcode,
+    /// Build directories of your projects, trimmed rather than removed.
+    Code,
     /// Xcode release archives (your data, asked for explicitly).
     XcodeArchives,
     /// iOS simulator devices (heavy, must be asked for explicitly).
@@ -78,7 +80,7 @@ impl Target {
     ///
     /// Anything holding data the user cannot get back for free is left out:
     /// simulators and iOS backups have to be named.
-    pub const DEFAULT: [Target; 10] = [
+    pub const DEFAULT: [Target; 11] = [
         Target::Cache,
         Target::ContainerCache,
         Target::PkgCache,
@@ -89,10 +91,11 @@ impl Target {
         Target::Homebrew,
         Target::Docker,
         Target::Xcode,
+        Target::Code,
     ];
 
     /// Every target that can be named on the command line.
-    pub const EVERY: [Target; 14] = [
+    pub const EVERY: [Target; 15] = [
         Target::Cache,
         Target::ContainerCache,
         Target::PkgCache,
@@ -103,6 +106,7 @@ impl Target {
         Target::Homebrew,
         Target::Docker,
         Target::Xcode,
+        Target::Code,
         Target::XcodeArchives,
         Target::Simulators,
         Target::IosBackups,
@@ -130,6 +134,7 @@ impl Target {
             Target::Homebrew => "Homebrew cache",
             Target::Docker => "Docker (images, builds)",
             Target::Xcode => "Xcode build data",
+            Target::Code => "Project build dirs (sweep)",
             Target::XcodeArchives => "Xcode archives",
             Target::Simulators => "iOS simulators",
             Target::IosBackups => "iOS device backups",
@@ -150,6 +155,7 @@ impl Target {
             Target::Homebrew => "homebrew",
             Target::Docker => "docker",
             Target::Xcode => "xcode",
+            Target::Code => "code",
             Target::XcodeArchives => "xcode-archives",
             Target::Simulators => "simulators",
             Target::IosBackups => "ios-backups",
@@ -178,9 +184,11 @@ impl Target {
             | Target::Logs
             | Target::DsStore
             | Target::Homebrew => Risk::Cache,
-            Target::PkgCache | Target::Docker | Target::Xcode | Target::Simulators => {
-                Risk::Rebuildable
-            }
+            Target::PkgCache
+            | Target::Docker
+            | Target::Xcode
+            | Target::Code
+            | Target::Simulators => Risk::Rebuildable,
             // An archive is the only copy of the dSYMs for a build that
             // shipped. Rebuilding produces different ones, so a crash report
             // from the version already out there stops symbolicating.
@@ -215,6 +223,7 @@ impl Target {
             Target::DsStore => Strategy::DsStore,
             Target::Homebrew => Strategy::Homebrew,
             Target::Docker => Strategy::Docker,
+            Target::Code => Strategy::Code,
             Target::XcodeArchives => {
                 Strategy::Dirs(vec![fsx::home_join("Library/Developer/Xcode/Archives")])
             }
@@ -245,6 +254,8 @@ enum Strategy {
     Homebrew,
     /// Delegate to the `docker … prune` commands.
     Docker,
+    /// Sweep the build directories of every project (see `code`).
+    Code,
 }
 
 /// Global caches of the package managers.
@@ -457,6 +468,16 @@ pub fn measure(target: Target, min_age_days: u64) -> Measure {
             }
             Err(reason) => Measure::unavailable(target, reason),
         },
+        Strategy::Code => {
+            let sweeps = code::plan(code::threshold(min_age_days));
+            let bytes = sweeps.iter().map(code::Sweep::bytes).sum();
+            let mut measure = Measure::new(target, bytes, sweeps.len(), 0);
+            measure.entries = sweeps
+                .iter()
+                .flat_map(|sweep| sweep.paths.iter().cloned())
+                .collect();
+            measure
+        }
         Strategy::Homebrew => match homebrew_cache() {
             Ok(cache) => Measure::new(
                 target,
@@ -569,7 +590,67 @@ pub fn clean(target: Target, ctx: &Ctx, known: &super::sizes::Sizes) -> Cleaned 
         Strategy::DsStore => clean_ds_store(target, &policy, ctx),
         Strategy::Homebrew => clean_homebrew(target, ctx),
         Strategy::Docker => clean_docker(target, ctx),
+        Strategy::Code => clean_code(target, &policy, ctx),
     }
+}
+
+fn clean_code(target: Target, policy: &Policy, ctx: &Ctx) -> Cleaned {
+    let days = code::threshold(ctx.min_age_days);
+    let mut removal = fsx::Removal::default();
+    let mut messages = vec![format!("stale for {days}+ day(s)")];
+    let mut tool_freed = 0;
+    let mut failed = Vec::new();
+    let mut planned = 0;
+
+    for sweep in code::plan(days) {
+        if policy.excludes.blocks(&sweep.dir) {
+            removal.excluded += 1;
+            continue;
+        }
+        let project = format::tilde(&sweep.project);
+        if sweep.commands.is_empty() {
+            let paths: Vec<PathBuf> = sweep.paths.iter().map(|(p, _)| p.clone()).collect();
+            let sizes: Vec<Option<u64>> = sweep.paths.iter().map(|(_, b)| Some(*b)).collect();
+            removal.merge(fsx::remove_measured(&paths, &sizes, policy));
+            messages.push(format!("{project} — {}", format::size(sweep.bytes())));
+            continue;
+        }
+        planned += sweep.commands.len();
+        for command in &sweep.commands {
+            messages.push(format!("{project} — {}", command.join(" ")));
+            if ctx.dry_run {
+                continue;
+            }
+            match code::run(command, &sweep.project, &sweep.dir) {
+                Ok(freed) => tool_freed += freed,
+                Err(err) => failed.push(err),
+            }
+        }
+        if ctx.dry_run {
+            tool_freed += sweep.estimate;
+        }
+    }
+
+    let prunes = code::prunes();
+    planned += prunes.len();
+    for prune in prunes {
+        messages.push(prune.command.join(" "));
+        if ctx.dry_run {
+            continue;
+        }
+        match code::run(&prune.command, &fsx::home(), &prune.dir) {
+            Ok(freed) => tool_freed += freed,
+            Err(err) => failed.push(err),
+        }
+    }
+
+    // A tool's work counts as removal: the bytes are gone for good.
+    removal.freed += tool_freed;
+    if failed.len() < planned {
+        removal.removed += planned - failed.len();
+    }
+    removal.errors.extend(failed);
+    finish(target, removal, messages, policy, ctx)
 }
 
 fn clean_docker(target: Target, ctx: &Ctx) -> Cleaned {

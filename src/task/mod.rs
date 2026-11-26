@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod clean;
+pub mod code;
 pub mod dev;
 pub mod docker;
 pub mod journal;

@@ -96,6 +96,8 @@ pub enum TargetArg {
     Docker,
     /// Xcode build data: DerivedData, DeviceSupport, simulator caches.
     Xcode,
+    /// Your projects' build dirs, trimmed: stale artifacts and caches (cargo sweep…).
+    Code,
     /// Xcode release archives, with the dSYMs of builds you shipped.
     XcodeArchives,
     /// iOS simulator devices.
@@ -121,6 +123,7 @@ impl TargetArg {
             TargetArg::Homebrew => Some(Target::Homebrew),
             TargetArg::Docker => Some(Target::Docker),
             TargetArg::Xcode => Some(Target::Xcode),
+            TargetArg::Code => Some(Target::Code),
             TargetArg::XcodeArchives => Some(Target::XcodeArchives),
             TargetArg::Simulators => Some(Target::Simulators),
             TargetArg::IosBackups => Some(Target::IosBackups),
