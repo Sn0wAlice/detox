@@ -99,6 +99,30 @@ Requires macOS and Rust 1.85+ (2024 edition).
 
 ## 🔧 Usage
 
+### Interactive mode
+
+`detox` on its own opens a menu: every task, arrow keys and Enter. Anything
+that needs a choice shows a checklist instead of asking you to type:
+
+```
+? What should be cleaned?
+  ↑↓ move · space toggle · a all/none · enter confirm · esc cancel
+ ❯ [x] User caches              cache
+   [x] Package manager caches   pkg-cache
+   [ ] iOS device backups       ios-backups · your data, think twice
+  9 selected
+```
+
+- `detox clean` without targets — tick the targets
+- `detox files clean`, `files downloads --clean`, `orphans --clean` — untick what to keep
+- `detox agents disable|enable|remove` without labels — tick the agents
+
+Keys: `↑↓`/`jk` move, `space` toggles, `a` ticks all or none, `enter`
+confirms, `esc`/`q` cancels. Confirmations are a `No / Yes` switch (`y`/`n`
+work too). With `--yes`, `--json` or outside a terminal nothing is shown and
+the command line is the only input — a script that names no target gets an
+error, never a default cleanup.
+
 ### Global options
 
 | Option | Effect |
@@ -293,7 +317,7 @@ have not moved for a while.
 detox files dev                          # untouched for 7 days
 detox files dev --older-than 30          # only the really dormant ones
 detox files dev --lang rust node         # one ecosystem in particular
-detox files clean --older-than 30        # remove them, after confirmation
+detox files clean --older-than 30        # untick what to keep, then confirm
 detox files clean --path ~/dev -n        # dry run on a specific directory
 ```
 
@@ -488,16 +512,17 @@ the two and says so:
 
 ### Asking twice
 
-A confirmation before any destructive operation, as before — and a **second,
-typed confirmation** whenever the run cannot be undone:
+A confirmation before any destructive operation, as before — and a **second
+one** whenever the run cannot be undone:
 
 ```
-? Clean: cache? [y/N] y
+? Clean: cache?   No   Yes        y/n · ←→ · enter
 ! This cannot be undone — nothing goes to the trash: cache.
-? Type delete forever to confirm, anything else to cancel:
+? Really?   Cancel   delete forever        ←→ then enter
 ```
 
-A stray `y` cannot get through that one. The second gate is asked when
+The second one has no `y` shortcut and starts on `Cancel`: you have to move
+onto the button and press Enter, so a stray key cannot get through. The second gate is asked when
 `--purge` is in effect, when a target always purges, and when a target holds
 your own data rather than cache. It is skipped by `--yes` — which prints a
 warning line instead — and can be turned off in the configuration.
@@ -737,6 +762,7 @@ src/
 ├── config.rs          # Exclusions, disposal mode, defaults
 ├── format.rs          # Human-readable sizes, durations, dates, paths
 ├── ui.rs              # Colours, progress bars, confirmations
+├── tui.rs             # Menu, checklists, yes / no switch (raw mode via stty)
 ├── sys/               # System access
 │   ├── cmd.rs         #   Running external commands
 │   ├── fsx.rs         #   Measuring, walking, trashing and removing files

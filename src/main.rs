@@ -6,6 +6,7 @@ mod config;
 mod format;
 mod sys;
 mod task;
+mod tui;
 mod ui;
 
 use std::process::ExitCode;

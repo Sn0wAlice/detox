@@ -18,7 +18,6 @@ use crate::ui::ColorChoice;
     about,
     long_about = None,
     propagate_version = true,
-    arg_required_else_help = true,
     after_help = "Typical session:\n  \
         detox info              what the machine holds, what can be reclaimed\n  \
         detox scan all          measure, delete nothing\n  \
@@ -30,8 +29,9 @@ pub struct Cli {
     #[command(flatten)]
     pub options: Options,
 
+    /// Without a command, an interactive menu opens.
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 /// Options valid for every subcommand.
@@ -168,8 +168,8 @@ pub enum Command {
 
     /// Clean one or more targets; `all` cleans everything at once.
     Clean {
-        /// Targets to clean, or `all`.
-        #[arg(value_name = "TARGET", required = true)]
+        /// Targets to clean, or `all`. None: pick them from a checklist.
+        #[arg(value_name = "TARGET")]
         targets: Vec<TargetArg>,
 
         /// Leave alone anything touched in the last N days.
@@ -457,8 +457,8 @@ pub enum AgentCommand {
 /// Agent selection: explicit labels, or every third-party agent.
 #[derive(Debug, Args)]
 pub struct Selection {
-    /// Labels to act on (e.g. com.docker.helper).
-    #[arg(value_name = "LABEL", required_unless_present = "all_third_party")]
+    /// Labels to act on (e.g. com.docker.helper). None: pick from a list.
+    #[arg(value_name = "LABEL")]
     pub labels: Vec<String>,
 
     /// Every third-party agent. Apple agents are never touched.

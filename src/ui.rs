@@ -141,55 +141,35 @@ impl Printer {
         Progress::new(self.animated, self.color, label, None)
     }
 
-    /// Asks for confirmation. Returns `false` outside a terminal.
+    /// Whether interactive widgets can be shown.
+    pub fn interactive(&self) -> bool {
+        crate::tui::available()
+    }
+
+    /// Whether colour is on, for the widgets.
+    pub fn colored(&self) -> bool {
+        self.color
+    }
+
+    /// Asks yes / no. Returns `false` outside a terminal.
     pub fn confirm(&self, question: &str) -> bool {
-        if !io::stdin().is_terminal() {
+        if !self.interactive() {
             self.error(format!(
                 "{question} — not an interactive terminal, pass --yes to confirm."
             ));
             return false;
         }
-
-        print!("{} {} [y/N] ", self.paint(YELLOW, "?"), question);
-        let _ = io::stdout().flush();
-
-        let mut answer = String::new();
-        if io::stdin().read_line(&mut answer).is_err() {
-            return false;
-        }
-
-        matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        crate::tui::confirm(question, "Yes", "No", true, self.color)
     }
 
-    /// Asks the user to type a word exactly. A stray `y` cannot get through
-    /// this one, which is the whole point of asking twice.
-    pub fn confirm_typed(&self, phrase: &str) -> bool {
-        let Some(answer) = self.ask(&format!(
-            "Type {} to confirm, anything else to cancel:",
-            self.bold(phrase)
-        )) else {
+    /// Second gate for what cannot be undone: no `y` shortcut, the user has to
+    /// move onto the button and press Enter. A stray key cannot get through.
+    pub fn confirm_hard(&self, action: &str) -> bool {
+        if !self.interactive() {
+            self.error("not an interactive terminal, pass --yes to confirm.");
             return false;
-        };
-        answer.trim() == phrase
-    }
-
-    /// Reads one line from the user. `None` outside a terminal.
-    pub fn ask(&self, prompt: &str) -> Option<String> {
-        if !io::stdin().is_terminal() {
-            self.error(format!(
-                "{prompt} — not an interactive terminal, pass --yes to confirm."
-            ));
-            return None;
         }
-
-        print!("{} {} ", self.paint(YELLOW, "?"), prompt);
-        let _ = io::stdout().flush();
-
-        let mut answer = String::new();
-        match io::stdin().read_line(&mut answer) {
-            Ok(0) | Err(_) => None,
-            Ok(_) => Some(answer.trim().to_string()),
-        }
+        crate::tui::confirm("Really?", action, "Cancel", false, self.color)
     }
 }
 
@@ -301,68 +281,5 @@ impl Progress {
 impl Drop for Progress {
     fn drop(&mut self) {
         self.finish();
-    }
-}
-
-/// Parses a list of numbers and ranges: `1,4-6,9`.
-///
-/// Returns zero-based positions, rejecting anything out of range rather than
-/// quietly ignoring it — a typo in a list of things to keep must not end with
-/// them being removed.
-pub fn parse_ranges(input: &str, count: usize) -> Result<Vec<usize>, String> {
-    let mut chosen = Vec::new();
-
-    for piece in input
-        .split([',', ' '])
-        .filter(|part| !part.trim().is_empty())
-    {
-        let piece = piece.trim();
-        let (start, end) = match piece.split_once('-') {
-            Some((start, end)) => (start.trim(), end.trim()),
-            None => (piece, piece),
-        };
-
-        let start: usize = start
-            .parse()
-            .map_err(|_| format!("`{piece}` is not a number or a range"))?;
-        let end: usize = end
-            .parse()
-            .map_err(|_| format!("`{piece}` is not a number or a range"))?;
-
-        if start == 0 || end == 0 || start > count || end > count {
-            return Err(format!("`{piece}` is outside 1–{count}"));
-        }
-        if start > end {
-            return Err(format!("`{piece}` runs backwards"));
-        }
-
-        for number in start..=end {
-            if !chosen.contains(&(number - 1)) {
-                chosen.push(number - 1);
-            }
-        }
-    }
-
-    Ok(chosen)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_numbers_and_ranges() {
-        assert_eq!(parse_ranges("1,4-6", 10).unwrap(), vec![0, 3, 4, 5]);
-        assert_eq!(parse_ranges("2 3", 10).unwrap(), vec![1, 2]);
-        assert_eq!(parse_ranges("", 10).unwrap(), Vec::<usize>::new());
-    }
-
-    #[test]
-    fn refuses_what_it_cannot_honour() {
-        // Silently dropping a bad entry would delete what the user meant to keep.
-        assert!(parse_ranges("11", 10).is_err());
-        assert!(parse_ranges("0", 10).is_err());
-        assert!(parse_ranges("6-2", 10).is_err());
-        assert!(parse_ranges("all", 10).is_err());
     }
 }

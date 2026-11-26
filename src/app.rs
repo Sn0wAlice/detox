@@ -18,6 +18,7 @@ use crate::task::clean::{self, Target};
 use crate::task::{
     Ctx, Outcome, Status, dev, journal, maintenance, orphans, ram, scan, schedule, sizes,
 };
+use crate::tui::{self, Row};
 use crate::ui::Printer;
 
 /// Runs the requested command. Returns `false` when something failed.
@@ -53,69 +54,95 @@ pub fn run(cli: Cli) -> bool {
         printer.dry_run_banner();
     }
 
-    let mutating = changes_something(&cli.command);
-    let ok = match cli.command {
-        Command::Info => info(&ctx),
+    match cli.command {
+        Some(command) => dispatch(&ctx, command),
+        None if ctx.interactive() => main_menu(&ctx),
+        None => {
+            let _ = Cli::command().print_help();
+            false
+        }
+    }
+}
+
+fn dispatch(ctx: &Ctx, command: Command) -> bool {
+    let printer = ctx.printer;
+    let mutating = changes_something(&command);
+    let ok = match command {
+        Command::Info => info(ctx),
         Command::Scan {
             targets,
             older_than,
         } => {
-            let ctx = with_age(&ctx, older_than);
+            let ctx = with_age(ctx, older_than);
             scan_targets(&ctx, resolve(&ctx, &targets, &Target::QUICK))
         }
         Command::Clean {
             targets,
             older_than,
         } => {
-            let ctx = with_age(&ctx, older_than);
-            clean_targets(&ctx, resolve(&ctx, &targets, &Target::DEFAULT))
+            let ctx = with_age(ctx, older_than);
+            let chosen = resolve(&ctx, &targets, &Target::DEFAULT);
+            let chosen = if targets.is_empty() {
+                choose_targets(&ctx, chosen)
+            } else {
+                Some(chosen)
+            };
+            match chosen {
+                Some(chosen) if !chosen.is_empty() => clean_targets(&ctx, chosen),
+                Some(_) => {
+                    printer.info("Nothing selected.");
+                    true
+                }
+                None => {
+                    printer.cancelled();
+                    false
+                }
+            }
         }
-        Command::Apps { top, unused } => apps(&ctx, top, unused),
+        Command::Apps { top, unused } => apps(ctx, top, unused),
         Command::Files { command } => match command {
             FileCommand::Large {
                 min,
                 top,
                 path,
                 depth,
-            } => large_files(&ctx, min, top, path, depth),
+            } => large_files(ctx, min, top, path, depth),
             FileCommand::Downloads {
                 older_than,
                 path,
                 all,
                 clean,
                 top,
-            } => downloads(&ctx, older_than, path, all, clean, top),
-            FileCommand::Dev { filter, top } => dev_residue(&ctx, &filter, top, None, false),
-            FileCommand::Clean {
-                filter,
-                raw,
-                all,
-            } => dev_residue(&ctx, &filter, 0, Some(!raw), all),
+            } => downloads(ctx, older_than, path, all, clean, top),
+            FileCommand::Dev { filter, top } => dev_residue(ctx, &filter, top, None, false),
+            FileCommand::Clean { filter, raw, all } => {
+                dev_residue(ctx, &filter, 0, Some(!raw), all)
+            }
         },
         Command::Ram {
             top,
             all,
             detail,
             min,
-        } => memory(&ctx, top, all, detail, min),
-        Command::Inspect { target, short } => inspect(&ctx, &target.join(" "), short),
+        } => memory(ctx, top, all, detail, min),
+        Command::Inspect { target, short } => inspect(ctx, &target.join(" "), short),
         Command::Kill {
             target,
             force,
             system,
-        } => kill(&ctx, &target.join(" "), force, system),
-        Command::Uninstall { target } => uninstall(&ctx, &target.join(" ")),
-        Command::Schedule { when, targets, at } => schedule(&ctx, when, &targets, at),
-        Command::Orphans { clean, only, top } => leftovers(&ctx, clean, &only, top),
-        Command::History { top } => history(&ctx, top),
-        Command::Undo { id } => undo_run(&ctx, id.as_deref()),
+        } => kill(ctx, &target.join(" "), force, system),
+        Command::Uninstall { target } => uninstall(ctx, &target.join(" ")),
+        Command::Schedule { when, targets, at } => schedule(ctx, when, &targets, at),
+        Command::Orphans { clean, only, top } => leftovers(ctx, clean, &only, top),
+        Command::History { top } => history(ctx, top),
+        Command::Undo { id } => undo_run(ctx, id.as_deref()),
         Command::Agents { command } => match command {
-            AgentCommand::List { third_party, scope } => list_agents(&ctx, third_party, scope),
-            AgentCommand::Disable { selection } => act_on_agents(&ctx, Action::Disable, selection),
-            AgentCommand::Enable { selection } => act_on_agents(&ctx, Action::Enable, selection),
-            AgentCommand::Remove { selection } => act_on_agents(&ctx, Action::Remove, selection),
+            AgentCommand::List { third_party, scope } => list_agents(ctx, third_party, scope),
+            AgentCommand::Disable { selection } => act_on_agents(ctx, Action::Disable, selection),
+            AgentCommand::Enable { selection } => act_on_agents(ctx, Action::Enable, selection),
+            AgentCommand::Remove { selection } => act_on_agents(ctx, Action::Remove, selection),
         },
-        Command::Sys { command } => sys(&ctx, command),
+        Command::Sys { command } => sys(ctx, command),
         Command::Completions { shell } => {
             let mut command = Cli::command();
             let name = command.get_name().to_string();
@@ -129,6 +156,147 @@ pub fn run(cli: Cli) -> bool {
         printer.info(printer.dim(&format!("  Looks right? Run it for real: {}", real_run())));
     }
     ok
+}
+
+/// What `detox` alone opens: every task, one keypress away.
+fn main_menu(ctx: &Ctx) -> bool {
+    const ENTRIES: [(&str, &str, &[&str]); 15] = [
+        ("Overview", "disk, memory, what can be reclaimed", &["info"]),
+        (
+            "Scan",
+            "measure every target, delete nothing",
+            &["scan", "all"],
+        ),
+        ("Clean", "pick the targets to clean", &["clean"]),
+        (
+            "Build residue",
+            "node_modules, target/, .venv… per project",
+            &["files", "clean"],
+        ),
+        (
+            "Old downloads",
+            "installers nobody opened in 6 months",
+            &["files", "downloads", "--clean"],
+        ),
+        (
+            "Large files",
+            "the biggest files in your home",
+            &["files", "large"],
+        ),
+        ("Applications", "by size, with the unused ones", &["apps"]),
+        ("Memory", "what is using the RAM", &["ram"]),
+        (
+            "App leftovers",
+            "files of applications that are gone",
+            &["orphans", "--clean"],
+        ),
+        (
+            "Disable startup agents",
+            "stop third-party agents from starting",
+            &["agents", "disable"],
+        ),
+        (
+            "Enable startup agents",
+            "let them start again",
+            &["agents", "enable"],
+        ),
+        (
+            "System",
+            "DNS, Spotlight, snapshots, simulators, updates",
+            &[],
+        ),
+        ("History", "what detox did, and when", &["history"]),
+        (
+            "Undo",
+            "put back what the last run moved to the trash",
+            &["undo"],
+        ),
+        ("Quit", "", &[]),
+    ];
+    const SYSTEM: [(&str, &str, &str); 6] = [
+        ("Flush DNS cache", "sudo", "dns"),
+        ("Rebuild Spotlight index", "sudo", "spotlight"),
+        ("Free inactive memory", "sudo", "memory"),
+        (
+            "Purge Time Machine snapshots",
+            "local ones only",
+            "snapshots",
+        ),
+        (
+            "Prune simulators",
+            "devices whose runtime is gone",
+            "simulators",
+        ),
+        ("List macOS updates", "read only", "updates"),
+    ];
+
+    let color = ctx.printer.colored();
+    let rows: Vec<Row> = ENTRIES
+        .iter()
+        .map(|(name, what, _)| Row::new(*name, *what))
+        .collect();
+    let title = format!("detox {}", env!("CARGO_PKG_VERSION"));
+    let mut ok = true;
+
+    loop {
+        let Some(choice) = tui::menu(&title, &rows, color) else {
+            return ok;
+        };
+        let (name, _, args) = ENTRIES[choice];
+        let args: Vec<&str> = match name {
+            "Quit" => return ok,
+            "System" => {
+                let rows: Vec<Row> = SYSTEM.iter().map(|(n, d, _)| Row::new(*n, *d)).collect();
+                match tui::menu("System", &rows, color) {
+                    Some(i) => vec!["sys", SYSTEM[i].2],
+                    None => continue,
+                }
+            }
+            _ => args.to_vec(),
+        };
+
+        let command = <Cli as clap::Parser>::try_parse_from(std::iter::once("detox").chain(args))
+            .ok()
+            .and_then(|cli| cli.command);
+        if let Some(command) = command {
+            ok = dispatch(ctx, command);
+        }
+        println!();
+        tui::pause(color);
+    }
+}
+
+fn choose_targets(ctx: &Ctx, preset: Vec<Target>) -> Option<Vec<Target>> {
+    if !ctx.interactive() {
+        // A script that forgot its targets must not get a default cleanup.
+        ctx.printer.error("name the targets to clean, or `all`.");
+        return None;
+    }
+    let rows: Vec<Row> = Target::EVERY
+        .iter()
+        .map(|target| {
+            let note = if Target::DEFAULT.contains(target) {
+                ""
+            } else {
+                " · your data, think twice"
+            };
+            Row::new(target.label(), format!("{}{note}", target.slug()))
+        })
+        .collect();
+    let ticked = Target::EVERY.iter().map(|t| preset.contains(t)).collect();
+    let state = tui::checklist(
+        "What should be cleaned?",
+        &rows,
+        ticked,
+        ctx.printer.colored(),
+    )?;
+    Some(
+        Target::EVERY
+            .iter()
+            .zip(state)
+            .filter_map(|(target, on)| on.then_some(*target))
+            .collect(),
+    )
 }
 
 /// Whether the command acts on the machine, so its dry run has a real run.
@@ -974,7 +1142,7 @@ fn downloads(
         return true;
     }
 
-    if !ctx.json {
+    if !ctx.json && !ctx.interactive() {
         p.heading(&format!(
             "{} file(s), {} — untouched for {} day(s)",
             found.len(),
@@ -985,6 +1153,30 @@ fn downloads(
             render_dormant(p, index + 1, entry);
         }
     }
+
+    let title = format!(
+        "Downloads to remove — {} file(s), {}, untouched for {} day(s)",
+        found.len(),
+        format::size(total),
+        older_than
+    );
+    if !pick(ctx, &title, &mut found, true, |entry| {
+        let age = entry
+            .unused_days
+            .map_or("never opened".into(), |d| format!("{d}d"));
+        Row::new(
+            &entry.name,
+            format!("{:>9}  {age}", format::size(entry.bytes)),
+        )
+    }) {
+        p.cancelled();
+        return false;
+    }
+    if found.is_empty() {
+        p.info("Nothing selected.");
+        return true;
+    }
+    let total = scan::total(&found);
 
     let disposal = ctx.disposal();
     if !ctx.confirm(&format!(
@@ -1242,7 +1434,7 @@ fn dev_residue(
         return true;
     }
 
-    if !ctx.json {
+    if !ctx.json && !ctx.interactive() {
         p.heading(&format!(
             "{} regenerable director{}, {} — untouched for {} day(s)",
             residue.len(),
@@ -1265,7 +1457,13 @@ fn dev_residue(
 
     // One project out of the fifty is the one you go back to tomorrow.
     // Removing all or nothing was the only option before this.
-    if !take_all && !keep_some(ctx, &mut residue) {
+    let title = format!(
+        "Untick what to keep — {} director{}, {}",
+        residue.len(),
+        if residue.len() == 1 { "y" } else { "ies" },
+        format::size(total)
+    );
+    if !take_all && !pick(ctx, &title, &mut residue, true, residue_row) {
         if !ctx.json {
             p.cancelled();
         }
@@ -1396,49 +1594,45 @@ fn render_numbered_residue(p: &Printer, number: usize, residue: &dev::Residue) {
     ));
 }
 
-/// Offers to drop entries from the list before anything is removed.
+/// Lets the user untick entries before anything is removed.
 ///
-/// Returns `false` when the user cancelled outright.
-fn keep_some(ctx: &Ctx, residue: &mut Vec<dev::Residue>) -> bool {
-    if ctx.json || ctx.yes || ctx.dry_run || residue.len() < 2 {
+/// Every entry starts ticked when `ticked`. Returns `false` when cancelled.
+/// Scripted runs (`--yes`, `--json`, no terminal) keep the list as it is.
+fn pick<T>(
+    ctx: &Ctx,
+    title: &str,
+    items: &mut Vec<T>,
+    ticked: bool,
+    row: impl Fn(&T) -> Row,
+) -> bool {
+    if !ctx.interactive() || items.is_empty() {
         return true;
     }
-
-    let shown = residue.len().min(LISTED);
-    let Some(answer) = ctx.printer.ask(&format!(
-        "Numbers to keep (e.g. 1,4-6), Enter to remove all {shown}, q to cancel:"
-    )) else {
-        // Not a terminal: the plain confirmation below still applies.
-        return true;
-    };
-
-    if answer.eq_ignore_ascii_case("q") {
+    let rows: Vec<Row> = items.iter().map(row).collect();
+    let Some(state) = tui::checklist(
+        title,
+        &rows,
+        vec![ticked; rows.len()],
+        ctx.printer.colored(),
+    ) else {
         return false;
-    }
-    if answer.is_empty() {
-        return true;
-    }
+    };
+    let mut state = state.into_iter();
+    items.retain(|_| state.next().unwrap_or(false));
+    true
+}
 
-    match crate::ui::parse_ranges(&answer, shown) {
-        Ok(kept) => {
-            let mut index = 0;
-            residue.retain(|_| {
-                let keep = kept.contains(&index);
-                index += 1;
-                !keep
-            });
-            ctx.printer.info(
-                ctx.printer
-                    .dim(&format!("  keeping {} director(ies)", kept.len())),
-            );
-            true
-        }
-        Err(err) => {
-            // A misread list would delete what the user meant to protect.
-            ctx.printer.error(format!("{err} — nothing was removed."));
-            false
-        }
-    }
+fn residue_row(residue: &dev::Residue) -> Row {
+    Row::new(
+        format::truncate_start(&format::tilde(&residue.project), 48),
+        format!(
+            "{:>9}  {} · {} · {}d",
+            format::size(residue.bytes),
+            residue.kind,
+            residue.language,
+            residue.age_days
+        ),
+    )
 }
 
 fn render_residue(p: &Printer, residue: &dev::Residue) {
@@ -1799,7 +1993,7 @@ fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) -> bool {
         return true;
     }
 
-    if !ctx.json {
+    if !ctx.json && !ctx.interactive() {
         p.heading(&format!(
             "{} application(s) left {} behind",
             leftovers.len(),
@@ -1812,6 +2006,27 @@ fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) -> bool {
             }
         }
     }
+
+    let title = format!(
+        "Leftovers to remove — {} application(s), {}",
+        leftovers.len(),
+        format::size(total)
+    );
+    if !pick(ctx, &title, &mut leftovers, true, |leftover| {
+        let kinds: Vec<&str> = leftover.items.iter().map(|item| item.kind).collect();
+        Row::new(
+            &leftover.bundle_id,
+            format!("{:>9}  {}", format::size(leftover.bytes), kinds.join(", ")),
+        )
+    }) {
+        p.cancelled();
+        return false;
+    }
+    if leftovers.is_empty() {
+        p.info("Nothing selected.");
+        return true;
+    }
+    let total = orphans::total(&leftovers);
 
     let disposal = ctx.disposal();
     if !ctx.confirm(&format!(
@@ -2514,6 +2729,34 @@ fn act_on_agents(ctx: &Ctx, action: Action, selection: Selection) -> bool {
             .filter(|agent| !agent.apple)
             .filter(|agent| selection.scope.is_none_or(|wanted| agent.scope == wanted))
             .collect()
+    } else if selection.labels.is_empty() {
+        let candidates: Vec<&Agent> = all
+            .iter()
+            .filter(|agent| !agent.apple)
+            .filter(|agent| selection.scope.is_none_or(|wanted| agent.scope == wanted))
+            .collect();
+        if !ctx.interactive() {
+            ctx.printer
+                .error("name the agents (LABEL…) or pass --all-third-party.");
+            return false;
+        }
+        let mut picked = candidates;
+        let title = match action {
+            Action::Disable => "Agents to disable",
+            Action::Enable => "Agents to enable",
+            Action::Remove => "Agents to remove for good",
+        };
+        if !pick(ctx, title, &mut picked, false, |agent| {
+            let state = if agent.loaded { "loaded" } else { "not loaded" };
+            Row::new(
+                &agent.label,
+                format!("{:?} · {state}", agent.scope).to_lowercase(),
+            )
+        }) {
+            ctx.printer.cancelled();
+            return false;
+        }
+        picked
     } else {
         let mut found = Vec::new();
         for label in &selection.labels {

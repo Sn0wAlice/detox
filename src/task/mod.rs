@@ -66,7 +66,7 @@ impl Ctx {
 
     /// Second gate, for what cannot be undone.
     ///
-    /// A `y` given in a hurry is cheap; typing the word is not. This is only
+    /// A `y` given in a hurry is cheap; walking to the button is not. This is only
     /// asked when the run really is irreversible — a deletion that goes to the
     /// trash stops at the first confirmation.
     pub fn confirm_final(&self, warning: &str, phrase: &str) -> bool {
@@ -89,7 +89,13 @@ impl Ctx {
         }
 
         self.printer.warn(warning);
-        self.printer.confirm_typed(phrase)
+        self.printer.confirm_hard(phrase)
+    }
+
+    /// Whether a checklist may be shown: a person is there and nothing
+    /// scripted (`--yes`, `--json`) is waiting for a fixed answer.
+    pub fn interactive(&self) -> bool {
+        !self.json && !self.yes && self.printer.interactive()
     }
 }
 
