@@ -298,7 +298,7 @@ pub fn free_space(mount: &str) -> Option<u64> {
 }
 
 impl Disk {
-    fn collect(mount: &str) -> Option<Self> {
+    pub fn collect(mount: &str) -> Option<Self> {
         // `df -k` reports 1 KB blocks, whatever the locale.
         let output = cmd::run("df", &["-k", mount]).ok()?;
         let line = output.stdout.lines().nth(1)?;

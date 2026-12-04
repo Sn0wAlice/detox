@@ -171,6 +171,9 @@ pub enum Command {
     /// Live memory and CPU by application; Enter quits the one selected.
     Top,
 
+    /// What fills the disk, by category, in a full-screen view you can browse.
+    Storage,
+
     /// Notify when the disk fills up or memory runs out (checks every 15 min).
     Watch {
         /// `on`, `off`; leave it out to show the state.

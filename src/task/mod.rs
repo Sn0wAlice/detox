@@ -14,6 +14,7 @@ pub mod ram;
 pub mod scan;
 pub mod schedule;
 pub mod sizes;
+pub mod storage;
 pub mod watch;
 
 use serde::Serialize;

@@ -30,6 +30,7 @@ mod health_view;
 mod info;
 mod journal_view;
 mod memory;
+mod storage_view;
 mod sys;
 mod uninstall;
 use agents_view::*;
@@ -39,6 +40,7 @@ use health_view::*;
 use info::*;
 use journal_view::*;
 use memory::*;
+use storage_view::*;
 use sys::*;
 use uninstall::*;
 
@@ -151,6 +153,7 @@ fn dispatch(ctx: &Ctx, command: Command) -> bool {
         } => memory(ctx, top, all, detail, min),
         Command::Doctor { fix } => doctor(ctx, fix),
         Command::Top => top(ctx),
+        Command::Storage => storage(ctx),
         Command::Watch { state } => watch(ctx, state),
         Command::Inspect { target, short } => inspect(ctx, &target.join(" "), short),
         Command::Kill {
@@ -188,7 +191,7 @@ fn dispatch(ctx: &Ctx, command: Command) -> bool {
 
 /// What `detox` alone opens: every task, one keypress away.
 fn main_menu(ctx: &Ctx) -> bool {
-    const ENTRIES: [(&str, &str, &[&str]); 21] = [
+    const ENTRIES: [(&str, &str, &[&str]); 22] = [
         (
             "Doctor",
             "what is wrong right now, and the fix for each",
@@ -210,6 +213,11 @@ fn main_menu(ctx: &Ctx) -> bool {
             &["ram", "--dev"],
         ),
         ("Overview", "disk, memory, what can be reclaimed", &["info"]),
+        (
+            "Storage",
+            "what fills the disk, browse it, trash what you pick",
+            &["storage"],
+        ),
         (
             "Scan",
             "measure every target, delete nothing",
