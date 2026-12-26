@@ -106,24 +106,32 @@ Requires macOS and Rust 1.85+ (2024 edition).
 
 ### Interactive mode
 
-`detox` on its own opens a menu: every task, arrow keys and Enter. Anything
-that needs a choice shows a checklist instead of asking you to type:
+`detox` on its own opens a full screen: disk, memory and swap on top, live;
+every task on the left; on the right, what the task in hand would look at (the
+doctor's findings, the heaviest apps, the last measured targets, the journal).
+Enter runs the task, and the screen comes back once you have read its output.
+
+Measuring (`info`, `scan`, `clean`) shows one lane per target on a shared
+clock: what is done, what it found, and what everything is waiting for.
+
+Anything that needs a choice shows a checklist that adds up what you tick:
 
 ```
-? What should be cleaned?
-  ↑↓ move · space toggle · a all/none · enter confirm · esc cancel
- ❯ [x] User caches              cache
-   [x] Package manager caches   pkg-cache
-   [ ] iOS device backups       ios-backups · your data, think twice
-  9 selected
+ What should be cleaned?                        2 of 16 selected · 5.10 GB
+ type to filter
+
+ ▌ ● User caches              ██████████    3.90 GB  cache
+   ● Package manager caches   ███·······    1.20 GB  pkg-cache
+   ○ iOS device backups       ··········          ?  ios-backups · your data, think twice
 ```
 
 - `detox clean` without targets — tick the targets
 - `detox files clean`, `files downloads --clean`, `orphans --clean` — untick what to keep
 - `detox agents disable|enable|remove` without labels — tick the agents
 
-Keys: `↑↓`/`jk` move, `space` toggles, `a` ticks all or none, `enter`
-confirms, `esc`/`q` cancels. Confirmations are a `No / Yes` switch (`y`/`n`
+Every screen shares the same keys: typing filters, `↑↓` moves, `space` ticks,
+`^A` ticks all or none of what the filter shows, `enter` confirms, `esc` clears
+the filter and then leaves. The mouse works too. Confirmations are a `No / Yes` switch (`y`/`n`
 work too). With `--yes`, `--json` or outside a terminal nothing is shown and
 the command line is the only input — a script that names no target gets an
 error, never a default cleanup.
@@ -135,7 +143,7 @@ When the Mac struggles it is usually memory, not disk. These go straight at it:
 | Command | What it does |
 |---|---|
 | `detox doctor` | Vitals (memory pressure, swap, disk, uptime, battery) and every finding with the command that fixes it — restart advice when swap piled up over days, apps holding a big share of RAM, CPU hogs, missing Full Disk Access (`--fix` opens the setting) |
-| `detox top` | Live memory and CPU by application, refreshed every 2 s; Enter quits the one under the cursor |
+| `detox top` | Live memory and CPU by application, refreshed every 2 s, with the processes behind each; type to filter, `^S` sorts by CPU, Enter quits the one under the cursor |
 | `detox ram --quit` | Tick the apps to quit; they are asked to quit like the Dock does, so they can save |
 | `detox ram --dev` | Language servers, dev servers, build daemons and VMs still running; those whose editor is gone come pre-ticked |
 | `detox agents login` | Stop apps from opening at login (Notion, Nextcloud…); prints the command that puts each back |
@@ -786,7 +794,8 @@ src/
 ├── format.rs          # Human-readable sizes, durations, dates, paths
 ├── ui.rs              # Colours, progress bars, confirmations
 ├── app/               # One view per command (info, clean, files, memory, health…)
-├── tui.rs             # Menu, checklists, yes / no switch (raw mode via stty)
+├── theme.rs           # Colours, bars and filtering shared by the full screens
+├── tui.rs             # Full-screen checklist, yes / no switch
 ├── sys/               # System access
 │   ├── cmd.rs         #   Running external commands
 │   ├── fsx.rs         #   Measuring, walking, trashing and removing files
@@ -810,7 +819,7 @@ Tasks return serialisable structures; `app/` alone decides how they look.
 That is what makes `--json` work on every command without duplicating a single
 line of logic, and what lets the slow loops report progress.
 
-**Dependencies**: `clap`, `clap_complete`, `serde`, `serde_json`.
+**Dependencies**: `clap`, `clap_complete`, `ratatui`, `serde`, `serde_json`.
 
 ```bash
 cargo test          # unit tests

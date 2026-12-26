@@ -149,6 +149,11 @@ impl Printer {
         Progress::new(self.animated, self.color, label, None)
     }
 
+    /// Whether progress may be drawn.
+    pub fn animated(&self) -> bool {
+        self.animated
+    }
+
     /// Whether interactive widgets can be shown.
     pub fn interactive(&self) -> bool {
         crate::tui::available()

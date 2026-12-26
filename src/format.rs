@@ -203,6 +203,11 @@ pub fn datetime(epoch: u64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 
+/// Number of the local day a timestamp falls on.
+pub fn day(epoch: u64) -> i64 {
+    (epoch as i64 + local_offset()).div_euclid(86_400)
+}
+
 /// A timestamp that sorts and makes a filename: `20260918-230512`.
 pub fn stamp(epoch: u64) -> String {
     let (year, month, day, hour, minute, second) = civil(epoch);

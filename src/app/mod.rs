@@ -27,21 +27,27 @@ mod agents_view;
 mod clean_view;
 mod files;
 mod health_view;
+mod home_view;
 mod info;
 mod journal_view;
 mod memory;
+mod run_view;
 mod storage_view;
 mod sys;
+mod top_view;
 mod uninstall;
 use agents_view::*;
 use clean_view::*;
 use files::*;
 use health_view::*;
+use home_view::Home;
 use info::*;
 use journal_view::*;
 use memory::*;
+use run_view::measure_live;
 use storage_view::*;
 use sys::*;
+use top_view::top;
 use uninstall::*;
 
 /// Runs the requested command. Returns `false` when something failed.
@@ -191,181 +197,47 @@ fn dispatch(ctx: &Ctx, command: Command) -> bool {
 
 /// What `detox` alone opens: every task, one keypress away.
 fn main_menu(ctx: &Ctx) -> bool {
-    const ENTRIES: [(&str, &str, &[&str]); 22] = [
-        (
-            "Doctor",
-            "what is wrong right now, and the fix for each",
-            &["doctor"],
-        ),
-        (
-            "Live view",
-            "memory and CPU by app, refreshed every 2 s",
-            &["top"],
-        ),
-        (
-            "Quit apps",
-            "tick the memory hogs, they get to save first",
-            &["ram", "--quit"],
-        ),
-        (
-            "Developer tools",
-            "language servers and dev servers left running",
-            &["ram", "--dev"],
-        ),
-        ("Overview", "disk, memory, what can be reclaimed", &["info"]),
-        (
-            "Storage",
-            "what fills the disk, browse it, trash what you pick",
-            &["storage"],
-        ),
-        (
-            "Scan",
-            "measure every target, delete nothing",
-            &["scan", "all"],
-        ),
-        ("Clean", "pick the targets to clean", &["clean"]),
-        (
-            "Build residue",
-            "node_modules, target/, .venv… per project",
-            &["files", "clean"],
-        ),
-        (
-            "Old downloads",
-            "installers nobody opened in 6 months",
-            &["files", "downloads", "--clean"],
-        ),
-        (
-            "Large files",
-            "the biggest files in your home",
-            &["files", "large"],
-        ),
-        ("Applications", "by size, with the unused ones", &["apps"]),
-        ("Memory", "what is using the RAM", &["ram"]),
-        (
-            "App leftovers",
-            "files of applications that are gone",
-            &["orphans", "--clean"],
-        ),
-        (
-            "Login items",
-            "apps that open with your session",
-            &["agents", "login"],
-        ),
-        (
-            "Disable startup agents",
-            "stop third-party agents from starting",
-            &["agents", "disable"],
-        ),
-        (
-            "Enable startup agents",
-            "let them start again",
-            &["agents", "enable"],
-        ),
-        ("Watchdog", "notify before the disk or memory runs out", &[]),
-        (
-            "System",
-            "DNS, Spotlight, snapshots, Time Machine, updates",
-            &[],
-        ),
-        ("History", "what detox did, and when", &["history"]),
-        (
-            "Undo",
-            "put back what the last run moved to the trash",
-            &["undo"],
-        ),
-        ("Quit", "", &[]),
-    ];
-    const SYSTEM: [(&str, &str, &str); 7] = [
-        ("Flush DNS cache", "sudo", "dns"),
-        ("Rebuild Spotlight index", "sudo", "spotlight"),
-        ("Free inactive memory", "sudo", "memory"),
-        (
-            "Purge Time Machine snapshots",
-            "local ones only",
-            "snapshots",
-        ),
-        (
-            "Build dirs out of Time Machine",
-            "target, node_modules…",
-            "exclude-builds",
-        ),
-        (
-            "Prune simulators",
-            "devices whose runtime is gone",
-            "simulators",
-        ),
-        ("List macOS updates", "read only", "updates"),
-    ];
-
-    let color = ctx.printer.colored();
-    let rows: Vec<Row> = ENTRIES
-        .iter()
-        .map(|(name, what, _)| Row::new(*name, *what))
-        .collect();
-    let title = format!("detox {}", env!("CARGO_PKG_VERSION"));
+    let parse = |args: &[&str]| {
+        <Cli as clap::Parser>::try_parse_from(std::iter::once("detox").chain(args.iter().copied()))
+            .ok()
+            .and_then(|cli| cli.command)
+    };
+    let mut home = Home::new(ctx);
     let mut ok = true;
 
     loop {
-        let Some(choice) = tui::menu(&title, &rows, color) else {
-            return ok;
+        let args = match home.pick() {
+            Ok(Some(args)) => args,
+            Ok(None) => return ok,
+            Err(err) => {
+                ctx.printer.error(format!("terminal: {err}"));
+                return false;
+            }
         };
-        let (name, _, args) = ENTRIES[choice];
-        let args: Vec<&str> = match name {
-            "Quit" => return ok,
-            "Watchdog" => {
-                let on = crate::task::watch::installed();
-                let rows = [Row::new(
-                    if on { "Turn it off" } else { "Turn it on" },
-                    "checks every 15 min",
-                )];
-                match tui::menu(
-                    if on {
-                        "Watchdog is on"
-                    } else {
-                        "Watchdog is off"
-                    },
-                    &rows,
-                    color,
-                ) {
-                    Some(_) => vec!["watch", if on { "off" } else { "on" }],
-                    None => continue,
-                }
-            }
-            "System" => {
-                let rows: Vec<Row> = SYSTEM.iter().map(|(n, d, _)| Row::new(*n, *d)).collect();
-                match tui::menu("System", &rows, color) {
-                    Some(i) => vec!["sys", SYSTEM[i].2],
-                    None => continue,
-                }
-            }
-            _ => args.to_vec(),
+        let Some(command) = parse(&args) else {
+            continue;
         };
-
-        let command = <Cli as clap::Parser>::try_parse_from(
-            std::iter::once("detox").chain(args.iter().copied()),
-        )
-        .ok()
-        .and_then(|cli| cli.command);
-        if let Some(command) = command {
-            let mutating = changes_something(&command);
-            ok = dispatch(ctx, command);
-            // A preview from the menu should be one keypress from the real thing.
-            if ok && mutating && ctx.dry_run && ctx.printer.confirm("Run it for real?") {
-                let real = Ctx {
-                    dry_run: false,
-                    ..ctx.clone()
-                };
-                if let Some(again) =
-                    <Cli as clap::Parser>::try_parse_from(std::iter::once("detox").chain(args))
-                        .ok()
-                        .and_then(|cli| cli.command)
-                {
-                    ok = dispatch(&real, again);
-                }
-            }
+        // A full screen of its own leaves nothing behind to read.
+        let full_screen = matches!(command, Command::Top | Command::Storage);
+        let mutating = changes_something(&command);
+        ok = dispatch(ctx, command);
+        // A preview from the menu should be one keypress from the real thing.
+        if ok
+            && mutating
+            && ctx.dry_run
+            && ctx.printer.confirm("Run it for real?")
+            && let Some(again) = parse(&args)
+        {
+            let real = Ctx {
+                dry_run: false,
+                ..ctx.clone()
+            };
+            ok = dispatch(&real, again);
         }
-        println!();
-        tui::pause(color);
+        if !full_screen || !ok {
+            println!();
+            tui::pause(ctx.printer.colored());
+        }
     }
 }
 
@@ -385,11 +257,13 @@ fn choose_targets(ctx: &Ctx, preset: Vec<Target>) -> Option<Vec<Target>> {
             } else {
                 " · your data, think twice"
             };
-            let size = totals
-                .get(target.slug())
-                .map(|bytes| format!("{:>9}  ", format::size(*bytes)))
-                .unwrap_or_else(|| format!("{:>9}  ", "?"));
-            Row::new(target.label(), format!("{size}{}{note}", target.slug()))
+            let bytes = totals.get(target.slug()).copied();
+            let size = bytes.map_or_else(|| "?".to_string(), format::size);
+            let row = Row::new(
+                target.label(),
+                format!("{size:>9}  {}{note}", target.slug()),
+            );
+            Row { bytes, ..row }
         })
         .collect();
     let ticked = Target::EVERY.iter().map(|t| preset.contains(t)).collect();
@@ -537,19 +411,24 @@ fn take<T>(items: &[T], top: usize) -> &[T] {
 fn measure_targets(ctx: &Ctx, targets: &[Target]) -> Vec<clean::Measure> {
     // Side by side: the slow targets wait on macOS (TCC refusals, `docker`,
     // `brew`), not on the CPU, so they need not queue behind each other.
-    let progress = std::sync::Mutex::new(ctx.printer.bar("Measuring", targets.len()));
-    let measures: Vec<clean::Measure> = par::map(
-        targets,
-        |&target| clean::measure(target, ctx.min_age_days),
-        |_, target| {
-            if let Ok(mut bar) = progress.lock() {
-                bar.advance(target.label());
-            }
-        },
-    );
-    if let Ok(mut bar) = progress.lock() {
-        bar.finish();
-    }
+    let measures = if ctx.interactive() && ctx.printer.animated() {
+        measure_live(ctx, targets)
+    } else {
+        let progress = std::sync::Mutex::new(ctx.printer.bar("Measuring", targets.len()));
+        let measures = par::map(
+            targets,
+            |&target| clean::measure(target, ctx.min_age_days),
+            |_, target| {
+                if let Ok(mut bar) = progress.lock() {
+                    bar.advance(target.label());
+                }
+            },
+        );
+        if let Ok(mut bar) = progress.lock() {
+            bar.finish();
+        }
+        measures
+    };
 
     // Hand the figures to whichever `clean` comes next, so it does not walk
     // the same disk over again.

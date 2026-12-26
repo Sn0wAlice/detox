@@ -380,6 +380,7 @@ pub(super) fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) ->
             &leftover.bundle_id,
             format!("{:>9}  {}", format::size(leftover.bytes), kinds.join(", ")),
         )
+        .sized(leftover.bytes)
     }) {
         p.cancelled();
         return false;

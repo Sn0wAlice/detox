@@ -102,78 +102,6 @@ pub(super) fn render_vitals(p: &Printer, machine: &Machine) {
     }
 }
 
-pub(super) fn top(ctx: &Ctx) -> bool {
-    if !ctx.printer.interactive() {
-        return memory(ctx, 15, false, false, 0);
-    }
-    let color = ctx.printer.colored();
-    let mut groups: Vec<ram::Group> = Vec::new();
-    loop {
-        let choice = tui::live(
-            "detox top",
-            || {
-                let snapshot = ram::snapshot(false);
-                let memory = &snapshot.memory;
-                let header = vec![format!(
-                    "pressure {} · {} used of {} · swap {} · load {}",
-                    memory.pressure.label(),
-                    format::size(memory.used),
-                    format::size(memory.total),
-                    format::size(snapshot.swap.used),
-                    cmd_load()
-                )];
-                groups = snapshot.groups.into_iter().take(30).collect();
-                let rows = groups
-                    .iter()
-                    .map(|g| {
-                        let cpu: f64 = g.processes.iter().map(|p| p.cpu).sum();
-                        Row::new(
-                            &g.name,
-                            format!(
-                                "{:>9}  {:>5.1}% CPU  {} process(es)",
-                                format::size(g.bytes),
-                                cpu,
-                                g.processes.len()
-                            ),
-                        )
-                    })
-                    .collect();
-                (header, rows)
-            },
-            color,
-        );
-        let Some(index) = choice else {
-            return true;
-        };
-        let Some(group) = groups.get(index) else {
-            continue;
-        };
-        if ctx.confirm(&format!(
-            "Quit {} ({})?",
-            group.name,
-            format::size(group.bytes)
-        )) {
-            let report = ram::quit(group, ctx.dry_run);
-            ctx.printer.success(format!(
-                "{} — {} process(es) stopped",
-                report.group,
-                report.terminated.len()
-            ));
-        }
-    }
-}
-
-fn cmd_load() -> String {
-    crate::sys::cmd::sysctl("vm.loadavg")
-        .and_then(|raw| {
-            raw.trim_matches(['{', '}', ' '])
-                .split_whitespace()
-                .next()
-                .map(str::to_string)
-        })
-        .unwrap_or_default()
-}
-
 pub(super) fn quit_apps(ctx: &Ctx) -> bool {
     let snapshot = memory_snapshot(ctx, false);
     let ancestors = ram::own_ancestors(&snapshot.groups);
@@ -208,6 +136,7 @@ pub(super) fn quit_apps(ctx: &Ctx) -> bool {
                 &g.name,
                 format!("{:>9}  {:.0}% CPU", format::size(g.bytes), cpu),
             )
+            .sized(g.bytes)
         },
     ) {
         ctx.printer.cancelled();
@@ -288,7 +217,7 @@ pub(super) fn dev_tools(ctx: &Ctx) -> bool {
     // Orphans are ticked: nothing is talking to them any more.
     let rows: Vec<Row> = found
         .iter()
-        .map(|d| Row::new(d.what, describe(d)))
+        .map(|d| Row::new(d.what, describe(d)).sized(d.process.bytes))
         .collect();
     let ticked = found.iter().map(|d| d.orphaned && !d.daemon).collect();
     let Some(state) = tui::checklist(

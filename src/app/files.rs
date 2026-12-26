@@ -216,6 +216,7 @@ pub(super) fn downloads(
             &entry.name,
             format!("{:>9}  {age}", format::size(entry.bytes)),
         )
+        .sized(entry.bytes)
     }) {
         p.cancelled();
         return false;
@@ -687,6 +688,7 @@ pub(super) fn residue_row(residue: &dev::Residue) -> Row {
             residue.age_days
         ),
     )
+    .sized(residue.bytes)
 }
 
 pub(super) fn render_residue(p: &Printer, residue: &dev::Residue) {

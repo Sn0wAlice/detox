@@ -1,13 +1,56 @@
-//! Tiny interactive widgets: a checklist, a menu and a yes / no switch.
+//! Interactive widgets: a full-screen checklist, and a yes / no switch that
+//! stays in the flow of what was just printed.
 //!
-//! No dependency: raw mode comes from `stty`, keys are read from `/dev/tty`
-//! and frames are drawn on stderr, so stdout stays clean for pipes.
+//! Everything is drawn on stderr, so stdout stays clean for pipes.
 
 use std::fs::File;
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Read, Stderr, Write};
 use std::process::{Command, Stdio};
 
-use crate::format::truncate;
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    MouseButton, MouseEventKind,
+};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
+use ratatui::prelude::CrosstermBackend;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::{Frame, Terminal};
+
+use crate::format;
+use crate::theme::{self, BLUE, GREEN, GREY, Theme, bold, fuzzy};
+
+pub type Screen = Terminal<CrosstermBackend<Stderr>>;
+
+/// The whole terminal, given back when dropped.
+pub struct Full {
+    pub screen: Screen,
+}
+
+impl Full {
+    pub fn enter() -> io::Result<Self> {
+        enable_raw_mode()?;
+        // From here on, dropping it undoes whatever was set.
+        let mut full = Self {
+            screen: Terminal::new(CrosstermBackend::new(io::stderr()))?,
+        };
+        execute!(io::stderr(), EnterAlternateScreen, EnableMouseCapture)?;
+        full.screen.clear()?;
+        Ok(full)
+    }
+}
+
+impl Drop for Full {
+    fn drop(&mut self) {
+        let _ = execute!(io::stderr(), DisableMouseCapture, LeaveAlternateScreen);
+        let _ = disable_raw_mode();
+        let _ = self.screen.show_cursor();
+    }
+}
 
 /// Whether a widget can be shown at all.
 pub fn available() -> bool {
@@ -19,6 +62,8 @@ pub fn available() -> bool {
 pub struct Row {
     pub label: String,
     pub detail: String,
+    /// What the line weighs: drawn as a bar, and added up when ticked.
+    pub bytes: Option<u64>,
 }
 
 impl Row {
@@ -26,22 +71,23 @@ impl Row {
         Self {
             label: label.into(),
             detail: detail.into(),
+            bytes: None,
+        }
+    }
+
+    pub fn sized(self, bytes: u64) -> Self {
+        Self {
+            bytes: Some(bytes),
+            ..self
         }
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Key {
-    Up,
-    Down,
     Left,
     Right,
-    PageUp,
-    PageDown,
-    Home,
-    End,
     Enter,
-    Space,
     Tab,
     Cancel,
     Char(char),
@@ -52,19 +98,12 @@ impl Key {
     fn parse(bytes: &[u8]) -> Self {
         match bytes {
             [b'\r' | b'\n'] => Key::Enter,
-            [b' '] => Key::Space,
             [b'\t'] => Key::Tab,
             // Esc alone, Ctrl-C, Ctrl-D: raw mode turns them into bytes.
             [0x1b] | [0x03] | [0x04] => Key::Cancel,
             [0x1b, b'[' | b'O', rest @ ..] => match rest {
-                [b'A'] => Key::Up,
-                [b'B'] => Key::Down,
                 [b'C'] => Key::Right,
                 [b'D'] => Key::Left,
-                [b'H'] | [b'1', b'~'] => Key::Home,
-                [b'F'] | [b'4', b'~'] => Key::End,
-                [b'5', b'~'] => Key::PageUp,
-                [b'6', b'~'] => Key::PageDown,
                 _ => Key::Other,
             },
             [byte] if byte.is_ascii_graphic() => Key::Char(*byte as char),
@@ -103,30 +142,6 @@ impl Raw {
             Ok(0) | Err(_) => Key::Cancel,
             Ok(n) => Key::parse(&buf[..n]),
         }
-    }
-
-    /// A key, or `None` once `tenths` of a second passed without one.
-    fn poll(&mut self, tenths: u8) -> Option<Key> {
-        stty(&self.tty, &["min", "0", "time", &tenths.to_string()])?;
-        let mut buf = [0u8; 8];
-        let key = match self.tty.read(&mut buf) {
-            Ok(0) => None,
-            Err(_) => Some(Key::Cancel),
-            Ok(n) => Some(Key::parse(&buf[..n])),
-        };
-        stty(&self.tty, &["min", "1", "time", "0"]);
-        key
-    }
-
-    /// Rows and columns, with a sane fallback.
-    fn size(&self) -> (usize, usize) {
-        stty(&self.tty, &["size"])
-            .and_then(|out| {
-                let mut it = out.split_whitespace().map(|n| n.parse().ok());
-                Some((it.next()??, it.next()??))
-            })
-            .filter(|&(rows, cols)| rows > 0 && cols > 0)
-            .unwrap_or((24, 80))
     }
 
     /// Replaces the previous frame with `lines`.
@@ -184,9 +199,6 @@ impl Style {
     fn accent(&self, t: &str) -> String {
         self.paint("36", t)
     }
-    fn green(&self, t: &str) -> String {
-        self.paint("32", t)
-    }
     fn mark(&self) -> String {
         self.paint("33", "?")
     }
@@ -204,181 +216,241 @@ fn settle(style: &Style, title: &str, answer: &str) {
 
 /// Checkboxes. Returns the new state, or `None` when cancelled.
 pub fn checklist(title: &str, rows: &[Row], checked: Vec<bool>, color: bool) -> Option<Vec<bool>> {
-    let style = Style(color);
-    let result = list(
-        title,
-        Vec::new(),
-        rows.to_vec(),
-        Some(checked),
-        &style,
-        None,
-    )
-    .map(|(_, state)| state);
-    let answer = match &result {
-        None => "cancelled".to_string(),
-        Some(state) => format!(
-            "{} of {} selected",
-            state.iter().filter(|c| **c).count(),
-            rows.len()
-        ),
-    };
-    settle(&style, title, &answer);
-    result
-}
-
-/// A menu. Returns the chosen position, or `None` when cancelled.
-pub fn menu(title: &str, rows: &[Row], color: bool) -> Option<usize> {
-    let style = Style(color);
-    let result =
-        list(title, Vec::new(), rows.to_vec(), None, &style, None).map(|(cursor, _)| cursor);
-    let answer = result.map_or("cancelled", |i| rows[i].label.as_str());
-    settle(&style, title, answer);
-    result
-}
-
-/// A menu that redraws itself every two seconds from `refresh`: header
-/// lines, then rows. Enter returns the row under the cursor, `q` or Esc `None`.
-pub fn live(
-    title: &str,
-    mut refresh: impl FnMut() -> (Vec<String>, Vec<Row>),
-    color: bool,
-) -> Option<usize> {
-    let style = Style(color);
-    let (header, rows) = refresh();
-    list(title, header, rows, None, &style, Some(&mut refresh)).map(|(cursor, _)| cursor)
-}
-
-type Refresh<'a> = &'a mut dyn FnMut() -> (Vec<String>, Vec<Row>);
-
-fn list(
-    title: &str,
-    mut header: Vec<String>,
-    mut rows: Vec<Row>,
-    checked: Option<Vec<bool>>,
-    style: &Style,
-    mut refresh: Option<Refresh>,
-) -> Option<(usize, Vec<bool>)> {
-    if rows.is_empty() && refresh.is_none() {
+    if rows.is_empty() {
         return None;
     }
-    let mut raw = Raw::enter()?;
-    let boxes = checked.is_some();
-    let mut state = checked.unwrap_or_else(|| vec![false; rows.len()]);
-    let mut cursor = 0usize;
-    let mut offset = 0usize;
+    let mut list = Checklist {
+        title,
+        rows,
+        state: checked,
+        filter: String::new(),
+        cursor: 0,
+        offset: 0,
+        area: Rect::default(),
+        theme: Theme(color),
+    };
+    let confirmed = Full::enter()
+        .and_then(|mut full| list.run(&mut full.screen))
+        .unwrap_or(false);
+    let answer = if confirmed {
+        list.summary()
+    } else {
+        "cancelled".to_string()
+    };
+    settle(&Style(color), title, &answer);
+    confirmed.then_some(list.state)
+}
 
-    loop {
-        let (term_rows, cols) = raw.size();
-        cursor = cursor.min(rows.len().saturating_sub(1));
-        let height = rows
-            .len()
-            .min(term_rows.saturating_sub(5 + header.len()).max(3))
-            .max(1);
-        if cursor < offset {
-            offset = cursor;
-        }
-        if cursor >= offset + height {
-            offset = cursor + 1 - height;
-        }
+struct Checklist<'a> {
+    title: &'a str,
+    rows: &'a [Row],
+    state: Vec<bool>,
+    filter: String,
+    /// Position among the rows the filter kept.
+    cursor: usize,
+    offset: usize,
+    area: Rect,
+    theme: Theme,
+}
 
-        let budget = cols.saturating_sub(if boxes { 9 } else { 5 });
-        let widest = rows
-            .iter()
-            .map(|r| r.label.chars().count())
-            .max()
-            .unwrap_or(0);
-        let label_width = widest.min(budget * 3 / 5).max(1);
-        let detail_width = budget.saturating_sub(label_width + 2);
-
-        let help = if boxes {
-            "↑↓ move · space toggle · a all/none · enter confirm · esc cancel"
-        } else if refresh.is_some() {
-            "live · ↑↓ move · enter act on it · q quit"
-        } else {
-            "↑↓ move · enter choose · esc cancel"
-        };
-        let mut lines = vec![format!("{} {}", style.mark(), style.bold(title))];
-        lines.extend(
-            header
-                .iter()
-                .map(|line| format!("  {}", truncate(line, cols.saturating_sub(3)))),
-        );
-        lines.push(style.dim(&format!("  {}", truncate(help, cols.saturating_sub(3)))));
-
-        for (i, row) in rows.iter().enumerate().skip(offset).take(height) {
-            let here = i == cursor;
-            let pointer = if here {
-                style.accent("❯")
-            } else {
-                " ".into()
-            };
-            let check = match (boxes, state[i]) {
-                (false, _) => String::new(),
-                (true, true) => format!("{} ", style.green("[x]")),
-                (true, false) => format!("{} ", style.dim("[ ]")),
-            };
-            let label = format!("{:<label_width$}", truncate(&row.label, label_width));
-            let label = if here { style.bold(&label) } else { label };
-            lines.push(format!(
-                " {pointer} {check}{label}  {}",
-                style.dim(&truncate(&row.detail, detail_width))
-            ));
-        }
-
-        let mut footer = Vec::new();
-        if offset > 0 || offset + height < rows.len() {
-            footer.push(format!(
-                "{}–{} of {}",
-                offset + 1,
-                offset + height,
-                rows.len()
-            ));
-        }
-        if boxes {
-            footer.push(format!("{} selected", state.iter().filter(|c| **c).count()));
-        }
-        if !footer.is_empty() {
-            lines.push(style.dim(&format!("  {}", footer.join(" · "))));
-        }
-        raw.draw(&lines);
-
-        let key = match refresh.as_mut() {
-            Some(source) => match raw.poll(20) {
-                Some(key) => key,
-                None => {
-                    (header, rows) = source();
-                    continue;
+impl Checklist<'_> {
+    fn run(&mut self, screen: &mut Screen) -> io::Result<bool> {
+        loop {
+            screen.draw(|frame| self.draw(frame))?;
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    if let Some(confirmed) = self.key(key.code, key.modifiers) {
+                        return Ok(confirmed);
+                    }
                 }
-            },
-            None => raw.key(),
-        };
-        if rows.is_empty() {
-            if matches!(key, Key::Cancel | Key::Char('q')) {
-                return None;
+                Event::Mouse(mouse) => match mouse.kind {
+                    MouseEventKind::ScrollDown => self.step(3),
+                    MouseEventKind::ScrollUp => self.step(-3),
+                    MouseEventKind::Down(MouseButton::Left)
+                        if self.area.contains(Position::new(mouse.column, mouse.row)) =>
+                    {
+                        let at = self.offset + usize::from(mouse.row - self.area.y);
+                        if let Some((i, _)) = self.shown().get(at) {
+                            self.state[*i] = !self.state[*i];
+                            self.cursor = at;
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
             }
-            continue;
         }
-        let last = rows.len() - 1;
-        match key {
-            Key::Up | Key::Char('k') => cursor = if cursor == 0 { last } else { cursor - 1 },
-            Key::Down | Key::Char('j') | Key::Tab => {
-                cursor = if cursor == last { 0 } else { cursor + 1 }
+    }
+
+    /// The rows the filter kept, with what matched in their label.
+    fn shown(&self) -> Vec<(usize, Vec<usize>)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| fuzzy(&row.label, &self.filter).map(|marks| (i, marks)))
+            .collect()
+    }
+
+    fn step(&mut self, by: isize) {
+        let last = self.shown().len().saturating_sub(1);
+        self.cursor = self.cursor.saturating_add_signed(by).min(last);
+    }
+
+    /// Handles one key. `Some` ends the list: confirmed, or cancelled.
+    fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> Option<bool> {
+        let ctrl = mods.contains(KeyModifiers::CONTROL);
+        match code {
+            KeyCode::Char('c' | 'd') if ctrl => return Some(false),
+            KeyCode::Esc if self.filter.is_empty() => return Some(false),
+            KeyCode::Esc => self.refilter(String::new()),
+            KeyCode::Enter => return Some(true),
+            KeyCode::Char('a') if ctrl => {
+                let shown = self.shown();
+                let all = shown.iter().all(|(i, _)| self.state[*i]);
+                for (i, _) in shown {
+                    self.state[i] = !all;
+                }
             }
-            Key::PageUp => cursor = cursor.saturating_sub(height),
-            Key::PageDown => cursor = (cursor + height).min(last),
-            Key::Home | Key::Char('g') => cursor = 0,
-            Key::End | Key::Char('G') => cursor = last,
-            Key::Space | Key::Char('x') if boxes => state[cursor] = !state[cursor],
-            Key::Char('a') if boxes => {
-                let all = state.iter().all(|c| *c);
-                state.iter_mut().for_each(|c| *c = !all);
+            KeyCode::Char('u') if ctrl => self.refilter(String::new()),
+            KeyCode::Char(' ') => {
+                if let Some((i, _)) = self.shown().get(self.cursor) {
+                    self.state[*i] = !self.state[*i];
+                    self.step(1);
+                }
             }
-            Key::Right if boxes => state[cursor] = true,
-            Key::Left if boxes => state[cursor] = false,
-            Key::Enter => return Some((cursor, state)),
-            Key::Cancel | Key::Char('q') => return None,
+            KeyCode::Char(c) if !ctrl && !mods.contains(KeyModifiers::ALT) => {
+                self.refilter(format!("{}{c}", self.filter));
+            }
+            KeyCode::Backspace => {
+                let mut filter = self.filter.clone();
+                filter.pop();
+                self.refilter(filter);
+            }
+            KeyCode::Up => self.step(-1),
+            KeyCode::Down | KeyCode::Tab => self.step(1),
+            KeyCode::PageUp => self.step(-10),
+            KeyCode::PageDown => self.step(10),
+            KeyCode::Home => self.step(-isize::MAX),
+            KeyCode::End => self.step(isize::MAX),
             _ => {}
         }
+        None
+    }
+
+    fn refilter(&mut self, filter: String) {
+        self.filter = filter;
+        self.cursor = 0;
+        self.offset = 0;
+    }
+
+    /// Counts every ticked row, those the filter hides included.
+    fn summary(&self) -> String {
+        let ticked: Vec<&Row> = self
+            .rows
+            .iter()
+            .zip(&self.state)
+            .filter_map(|(row, on)| on.then_some(row))
+            .collect();
+        let count = format!("{} of {} selected", ticked.len(), self.rows.len());
+        if self.rows.iter().all(|row| row.bytes.is_none()) {
+            return count;
+        }
+        // A row nobody measured makes the total a floor.
+        let floor = if ticked.iter().any(|row| row.bytes.is_none()) {
+            "≥"
+        } else {
+            ""
+        };
+        let bytes: u64 = ticked.iter().filter_map(|row| row.bytes).sum();
+        format!("{count} · {floor}{}", format::size(bytes))
+    }
+
+    fn draw(&mut self, frame: &mut Frame) {
+        let [head, filter, _, body, _, foot] = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .horizontal_margin(1)
+        .areas(frame.area());
+        let t = self.theme;
+        let shown = self.shown();
+        self.area = body;
+        self.offset = theme::scroll(self.offset, self.cursor, body.height as usize);
+
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(t.title("")),
+                Line::styled(self.title.to_string(), bold()),
+            ]),
+            head,
+        );
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::raw(""),
+                Line::styled(self.summary(), bold().patch(t.fg(GREEN))),
+            ])
+            .alignment(Alignment::Right),
+            head,
+        );
+        frame.render_widget(Paragraph::new(t.filter(&self.filter, shown.len())), filter);
+
+        let widest = |rows: &mut dyn Iterator<Item = &String>| {
+            rows.map(|text| text.chars().count()).max().unwrap_or(0)
+        };
+        let biggest = self.rows.iter().filter_map(|row| row.bytes).max();
+        let bar = if biggest.is_some() { 10 } else { 0 };
+        let label = widest(&mut self.rows.iter().map(|r| &r.label))
+            .min((body.width as usize).saturating_sub(8 + bar) * 3 / 5);
+
+        let lines: Vec<Line> = shown
+            .iter()
+            .enumerate()
+            .skip(self.offset)
+            .take(body.height as usize)
+            .map(|(at, (i, marks))| {
+                let (row, on, here) = (&self.rows[*i], self.state[*i], at == self.cursor);
+                let mut spans = vec![
+                    Span::styled(if here { "▌ " } else { "  " }, t.fg(BLUE)),
+                    Span::styled(
+                        if on { "● " } else { "○ " },
+                        t.fg(if on { GREEN } else { GREY }),
+                    ),
+                ];
+                let base = if on { bold() } else { Default::default() };
+                spans.extend(t.lit(&row.label, marks, label, base));
+                spans.push(Span::raw("  "));
+                if let Some(biggest) = biggest {
+                    let share = row.bytes.map(|b| b as f64 / biggest.max(1) as f64);
+                    spans.extend(t.bar(share, bar, if on { GREEN } else { GREY }));
+                    spans.push(Span::raw(" "));
+                }
+                spans.push(Span::styled(row.detail.clone(), t.fg(GREY)));
+                Line::from(spans).style(t.picked(here))
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+
+        frame.render_widget(
+            Paragraph::new(Line::from(t.keys(&[
+                ("space", "toggle"),
+                ("^A", "all / none"),
+                ("type", "filter"),
+                ("enter", "confirm"),
+                (
+                    "esc",
+                    if self.filter.is_empty() {
+                        "cancel"
+                    } else {
+                        "clear filter"
+                    },
+                ),
+            ]))),
+            foot,
+        );
     }
 }
 
@@ -435,6 +507,7 @@ pub fn restore() {
     if let Ok(tty) = File::options().read(true).write(true).open("/dev/tty") {
         let _ = stty(&tty, &["sane"]);
     }
+    let _ = execute!(io::stderr(), DisableMouseCapture, LeaveAlternateScreen);
     eprint!("\x1b[?25h");
 }
 
@@ -453,14 +526,43 @@ mod tests {
 
     #[test]
     fn reads_the_keys_terminals_send() {
-        assert_eq!(Key::parse(b"\x1b[A"), Key::Up);
-        assert_eq!(Key::parse(b"\x1bOB"), Key::Down);
-        assert_eq!(Key::parse(b"\x1b[6~"), Key::PageDown);
+        assert_eq!(Key::parse(b"\x1b[C"), Key::Right);
+        assert_eq!(Key::parse(b"\x1bOD"), Key::Left);
         assert_eq!(Key::parse(b"\r"), Key::Enter);
-        assert_eq!(Key::parse(b" "), Key::Space);
         assert_eq!(Key::parse(b"\x1b"), Key::Cancel);
         assert_eq!(Key::parse(b"\x03"), Key::Cancel);
         assert_eq!(Key::parse(b"a"), Key::Char('a'));
         assert_eq!(Key::parse(b"\x1b[Z"), Key::Other);
+    }
+
+    #[test]
+    fn a_filter_narrows_what_all_and_space_reach_but_not_the_total() {
+        let rows = [
+            Row::new("Docker", "").sized(1024),
+            Row::new("Xcode", "").sized(2048),
+            Row::new("Trash", ""),
+        ];
+        let mut list = Checklist {
+            title: "t",
+            rows: &rows,
+            state: vec![true, false, false],
+            filter: String::new(),
+            cursor: 0,
+            offset: 0,
+            area: Rect::default(),
+            theme: Theme(false),
+        };
+        for c in "xc".chars() {
+            assert_eq!(list.key(KeyCode::Char(c), KeyModifiers::NONE), None);
+        }
+        list.key(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        assert_eq!(list.state, [true, true, false]);
+        assert!(list.summary().starts_with("2 of 3"));
+        // Esc clears the filter first, and only then cancels.
+        assert_eq!(list.key(KeyCode::Esc, KeyModifiers::NONE), None);
+        assert_eq!(list.key(KeyCode::Esc, KeyModifiers::NONE), Some(false));
+        // An unmeasured row turns the total into a floor.
+        list.state[2] = true;
+        assert!(list.summary().contains('≥'));
     }
 }

@@ -15,31 +15,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use ratatui::Frame;
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
-    MouseButton, MouseEvent, MouseEventKind,
+    self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use ratatui::crossterm::execute;
 use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use ratatui::{DefaultTerminal, Frame};
 
 use crate::format;
 use crate::sys::cmd;
 use crate::sys::fsx::{self, Disposal};
 use crate::sys::machine::Disk;
 use crate::task::{Ctx, journal, storage};
+use crate::theme::{self, BRIGHT, FAINT, GREY, PALETTE, Theme, bold, fuzzy};
+use crate::tui::{self, Screen};
 
-/// 256-colour indices: Terminal.app has no truecolor.
-const PALETTE: [u8; 9] = [75, 141, 114, 211, 215, 222, 80, 180, 203];
-const GREY: u8 = 244;
-const FAINT: u8 = 238;
-const BRIGHT: u8 = 252;
 const INK: u8 = 16;
 const PAPER: u8 = 255;
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// Categories whose content is safe to clear, with the `clean` target for it.
 const SAFE: [(&str, &str); 2] = [("Caches", "cache"), ("Trash", "trash")];
 
@@ -131,7 +125,7 @@ struct App<'a> {
     confirm: Option<Vec<(usize, PathBuf)>>,
     status: Option<String>,
     tx: Sender<Msg>,
-    color: bool,
+    theme: Theme,
 }
 
 /// Opens the view. Returns `false` when it could not be shown.
@@ -192,14 +186,10 @@ pub fn storage(ctx: &Ctx) -> bool {
         confirm: None,
         status: None,
         tx,
-        color: ctx.printer.colored(),
+        theme: Theme(ctx.printer.colored()),
     };
 
-    let mut terminal = ratatui::init();
-    let _ = execute!(std::io::stdout(), EnableMouseCapture);
-    let result = app.run(&mut terminal, &rx);
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
-    ratatui::restore();
+    let result = tui::Full::enter().and_then(|mut full| app.run(&mut full.screen, &rx));
     stop.store(true, Ordering::Relaxed);
 
     match result {
@@ -288,22 +278,6 @@ fn prune(items: &mut Vec<Item>, path: &Path, bytes: u64) -> bool {
         }
     }
     false
-}
-
-/// Where `query` matches `name` as a subsequence, ignoring case: every typed
-/// character in order, gaps allowed. Positions are in characters.
-fn fuzzy(name: &str, query: &str) -> Option<Vec<usize>> {
-    let mut want = query.chars();
-    let mut next = want.next();
-    let mut at = Vec::new();
-    for (i, c) in name.chars().enumerate() {
-        let Some(w) = next else { break };
-        if c.to_lowercase().eq(w.to_lowercase()) {
-            at.push(i);
-            next = want.next();
-        }
-    }
-    next.is_none().then_some(at)
 }
 
 /// The rows the right pane shows: open folders unfold in place.
@@ -440,7 +414,7 @@ fn share(part: u64, whole: Option<u64>) -> Option<f64> {
 }
 
 impl App<'_> {
-    fn run(&mut self, terminal: &mut DefaultTerminal, rx: &Receiver<Msg>) -> std::io::Result<()> {
+    fn run(&mut self, terminal: &mut Screen, rx: &Receiver<Msg>) -> std::io::Result<()> {
         loop {
             // Sizes arriving re-sort the list: keep the cursor on its entry.
             let kept = self.selected().map(|(path, _)| path);
@@ -965,46 +939,11 @@ impl App<'_> {
     // ── drawing ────────────────────────────────────────────────────────────
 
     fn fg(&self, color: u8) -> Style {
-        if self.color {
-            Style::new().fg(Color::Indexed(color))
-        } else if color == GREY || color == FAINT {
-            Style::new().add_modifier(Modifier::DIM)
-        } else {
-            Style::new()
-        }
-    }
-
-    fn picked(&self, on: bool) -> Style {
-        match (on, self.color) {
-            (false, _) => Style::new(),
-            (true, true) => Style::new().bg(Color::Indexed(236)),
-            (true, false) => Style::new().add_modifier(Modifier::REVERSED),
-        }
-    }
-
-    fn bold() -> Style {
-        Style::new().add_modifier(Modifier::BOLD)
-    }
-
-    /// A bar in eighths of a cell, so small differences still show.
-    fn bar(&self, fraction: Option<f64>, width: usize, color: u8) -> Vec<Span<'static>> {
-        const EIGHTHS: [&str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
-        let eighths = fraction.map_or(0, |f| (f * width as f64 * 8.0).round() as usize);
-        let full = (eighths / 8).min(width);
-        let part = if full < width {
-            EIGHTHS[eighths % 8]
-        } else {
-            ""
-        };
-        let used = full + usize::from(!part.is_empty());
-        vec![
-            Span::styled(format!("{}{part}", "█".repeat(full)), self.fg(color)),
-            Span::styled("·".repeat(width - used), self.fg(FAINT)),
-        ]
+        self.theme.fg(color)
     }
 
     fn spinner(&self) -> &'static str {
-        SPINNER[(self.tick / 2) % SPINNER.len()]
+        theme::spinner(self.tick)
     }
 
     /// What the categories account for.
@@ -1083,29 +1022,18 @@ impl App<'_> {
     }
 
     fn draw_head(&self, frame: &mut Frame, area: Rect) {
-        // The title in the category colours, one letter each.
-        let mut title: Vec<Span> = "detox"
-            .chars()
-            .enumerate()
-            .map(|(i, c)| {
-                Span::styled(
-                    c.to_string(),
-                    self.fg(PALETTE[i]).add_modifier(Modifier::BOLD),
-                )
-            })
-            .collect();
-        title.push(Span::styled("  storage", self.fg(GREY)));
+        let title = self.theme.title("storage");
         let usage = match &self.disk {
             Some(d) => Line::from(vec![
-                Span::styled(format::size(d.used), Self::bold()),
+                Span::styled(format::size(d.used), bold()),
                 Span::styled(format!(" used of {}", format::size(d.total)), self.fg(GREY)),
                 Span::raw("   "),
-                Span::styled(format::size(d.free), Self::bold()),
+                Span::styled(format::size(d.free), bold()),
                 Span::styled(" free", self.fg(GREY)),
                 Span::raw("   "),
                 Span::styled(
                     format!("{}%", d.used_percent),
-                    Self::bold().patch(self.fg(match d.used_percent {
+                    bold().patch(self.fg(match d.used_percent {
                         90.. => PALETTE[8],
                         75.. => PALETTE[4],
                         _ => PALETTE[2],
@@ -1143,7 +1071,7 @@ impl App<'_> {
                 Span::styled("safe to clear ", self.fg(GREY)),
                 Span::styled(
                     format!("{floor}{}", format::size(safe_bytes)),
-                    Self::bold().patch(self.fg(PALETTE[2])),
+                    bold().patch(self.fg(PALETTE[2])),
                 ),
                 Span::styled(
                     format!("  detox clean {}", targets.join(" ")),
@@ -1212,7 +1140,7 @@ impl App<'_> {
                 Span::styled("■ ", self.fg(cat.color)),
                 Span::styled(
                     format!("{:<16}", cat.name),
-                    if here { Self::bold() } else { Style::new() },
+                    if here { bold() } else { Style::new() },
                 ),
                 Span::styled(
                     format!("{:>10} ", self.size_label(shown, cat.denied > 0)),
@@ -1220,13 +1148,13 @@ impl App<'_> {
                 ),
             ];
             let fraction = (largest > 0.0 && cat.total.is_some()).then(|| cat.shown / largest);
-            spans.extend(self.bar(fraction, 6, cat.color));
+            spans.extend(self.theme.bar(fraction, 6, cat.color));
             if marked > 0 {
                 spans.push(Span::styled(format!(" ●{marked}"), self.fg(cat.color)));
             }
             let line = Line::from(spans);
             lines.push(if here && self.focus == Focus::Categories {
-                line.style(self.picked(true))
+                line.style(self.theme.picked(true))
             } else {
                 line
             });
@@ -1432,7 +1360,10 @@ impl App<'_> {
                 format!("{:>10} ", self.size_label(item.bytes, false)),
                 self.fg(if item.bytes.is_some() { BRIGHT } else { GREY }),
             ));
-            spans.extend(self.bar(item.bytes.and_then(|b| share(b, biggest)), 10, cat.color));
+            spans.extend(
+                self.theme
+                    .bar(item.bytes.and_then(|b| share(b, biggest)), 10, cat.color),
+            );
             spans.push(Span::styled(
                 match item.bytes.and_then(|b| share(b, cat.total)) {
                     Some(f) => format!(" {:>4.0}%", f * 100.0),
@@ -1446,7 +1377,7 @@ impl App<'_> {
                 Hit::Row(i),
             ));
             let on = i == self.sel && self.focus == Focus::Items;
-            lines.push(Line::from(spans).style(self.picked(on)));
+            lines.push(Line::from(spans).style(self.theme.picked(on)));
         }
         drop(rows);
         self.hits.extend(hits);
@@ -1504,7 +1435,7 @@ impl App<'_> {
                 if item.dir { "/" } else { "" }
             );
             name = format::truncate(&name, w);
-            let mut lines = vec![Line::styled(name, Self::bold())];
+            let mut lines = vec![Line::styled(name, bold())];
             if inner.height >= 2 {
                 lines.push(Line::raw(format::truncate(&format::size(*bytes), w)));
             }
@@ -1513,7 +1444,7 @@ impl App<'_> {
             {
                 lines.push(Line::raw(format!("{:.0}%", f * 100.0)));
             }
-            let style = match (self.color, on) {
+            let style = match (self.theme.0, on) {
                 (true, true) => Style::new()
                     .bg(Color::Indexed(PAPER))
                     .fg(Color::Indexed(INK)),
@@ -1530,12 +1461,6 @@ impl App<'_> {
     }
 
     fn draw_foot(&self, frame: &mut Frame, area: Rect) {
-        let key = |k: &'static str, what: &'static str| {
-            [
-                Span::styled(k, Self::bold()),
-                Span::styled(format!(" {what}   "), self.fg(GREY)),
-            ]
-        };
         let line = if let Some(targets) = &self.confirm {
             let what = match targets.as_slice() {
                 [(_, one)] => name_of(one),
@@ -1571,14 +1496,15 @@ impl App<'_> {
                 self.fg(self.cats[self.cat].color)
                     .add_modifier(Modifier::BOLD),
             )];
-            spans.extend(key("^D", "trash them"));
-            spans.extend(key("space", "toggle"));
-            spans.extend(key("^A", "all / none"));
-            spans.extend(key("esc", "unmark"));
+            spans.extend(self.theme.keys(&[
+                ("^D", "trash them"),
+                ("space", "toggle"),
+                ("^A", "all / none"),
+                ("esc", "unmark"),
+            ]));
             Line::from(spans)
         } else {
-            let mut spans = Vec::new();
-            for (k, what) in [
+            Line::from(self.theme.keys(&[
                 ("type", "filter"),
                 ("space", "mark"),
                 ("←→", "open"),
@@ -1586,10 +1512,7 @@ impl App<'_> {
                 ("^O", "Finder"),
                 ("^D", "trash"),
                 ("esc", "quit"),
-            ] {
-                spans.extend(key(k, what));
-            }
-            Line::from(spans)
+            ]))
         };
         frame.render_widget(Paragraph::new(line), area);
     }

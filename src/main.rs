@@ -7,6 +7,7 @@ mod format;
 mod migrate;
 mod sys;
 mod task;
+mod theme;
 mod tui;
 mod ui;
 
