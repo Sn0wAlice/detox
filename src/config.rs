@@ -1,6 +1,6 @@
 //! User configuration: exclusions, disposal mode, defaults.
 //!
-//! Read from `~/.config/detox-mac/config.toml` (or `$DETOX_MAC_CONFIG`). The
+//! Read from `~/.config/detox/config.toml` (or `$DETOX_CONFIG`). The
 //! format is a deliberately small subset of TOML — string, boolean and string
 //! array assignments at the top level — so that the tool keeps its four
 //! dependencies. Anything it cannot read is reported, never guessed.
@@ -45,12 +45,15 @@ impl Default for Config {
 impl Config {
     /// Path of the configuration file, whether or not it exists.
     pub fn path() -> PathBuf {
-        if let Some(explicit) = std::env::var_os("DETOX_MAC_CONFIG") {
+        if let Some(explicit) = std::env::var_os("DETOX_CONFIG")
+            // The old name: ignoring it would silently drop the exclusions.
+            .or_else(|| std::env::var_os("DETOX_MAC_CONFIG"))
+        {
             return PathBuf::from(explicit);
         }
         match std::env::var_os("XDG_CONFIG_HOME") {
-            Some(base) if !base.is_empty() => PathBuf::from(base).join("detox-mac/config.toml"),
-            _ => fsx::home_join(".config/detox-mac/config.toml"),
+            Some(base) if !base.is_empty() => PathBuf::from(base).join("detox/config.toml"),
+            _ => fsx::home_join(".config/detox/config.toml"),
         }
     }
 

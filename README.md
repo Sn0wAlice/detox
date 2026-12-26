@@ -1,4 +1,4 @@
-# detox-mac
+# detox
 
 ![](./.github/banner.png)
 
@@ -80,8 +80,8 @@ otherwise the target is skipped with the reason. Same for Homebrew and Xcode.
 ## 🚀 Install
 
 ```bash
-git clone https://github.com/Sn0wAlice/detox-mac.git
-cd detox-mac
+git clone https://github.com/Sn0wAlice/detox.git
+cd detox
 cargo install --path .
 ```
 
@@ -94,8 +94,11 @@ sudo cp target/release/detox /usr/local/bin/
 
 Requires macOS and Rust 1.85+ (2024 edition).
 
-> The crate is `detox-mac`; the command you type is **`detox`**. Its files live
-> under `~/.config/detox-mac` and `~/.local/state/detox-mac`.
+> Its files live under `~/.config/detox` and `~/.local/state/detox`.
+>
+> Coming from `detox-mac`? Run `cargo uninstall detox-mac` before installing.
+> The configuration, the journal and the scheduled agents are carried over on
+> the first run.
 
 ---
 
@@ -491,14 +494,14 @@ helpers shut down cleanly, then checks who survived.
   can never kill the wrong application.
 - An ambiguous name is never guessed: the candidates are listed.
 - macOS components are refused without `--system`.
-- `detox-mac` never kills itself; when the target holds the terminal running the
+- `detox` never kills itself; when the target holds the terminal running the
   command, it says so before asking.
 
 ---
 
 ## 🛡️ Safety
 
-`detox-mac` deletes files. It is built so that never happens by surprise, and
+`detox` deletes files. It is built so that never happens by surprise, and
 so that a mistake is not the end of the story.
 
 ### Deletion goes to the trash
@@ -550,7 +553,7 @@ warning line instead — and can be turned off in the configuration.
 ### The journal
 
 Every run that removes something writes a file under
-`~/.local/state/detox-mac/journal`:
+`~/.local/state/detox/journal`:
 
 ```bash
 detox history          # what was removed, when, and whether it can come back
@@ -591,7 +594,7 @@ other, so `-x` can only ever protect more.
 
 ## ⚙️ Configuration
 
-`~/.config/detox-mac/config.toml` (or `$DETOX_MAC_CONFIG`), all optional:
+`~/.config/detox/config.toml` (or `$DETOX_CONFIG`), all optional:
 
 ```toml
 # Paths that must never be touched, whatever the command.
@@ -766,7 +769,7 @@ chance to protect anything. That shapes what it is allowed to do:
 
 - targets that hold **data** are refused — `trash`, `ios-backups`, `vm`;
 - `--purge` cannot be scheduled: an unattended run stays undoable;
-- it writes to `~/.local/state/detox-mac/schedule.log`, and every run still
+- it writes to `~/.local/state/detox/schedule.log`, and every run still
   lands in the journal, so `detox history` covers what happened while you were
   away.
 
@@ -779,6 +782,7 @@ src/
 ├── main.rs            # Entry point, exit code
 ├── cli.rs             # Command-line definition (clap)
 ├── config.rs          # Exclusions, disposal mode, defaults
+├── migrate.rs         # One-time move from the old name, detox-mac
 ├── format.rs          # Human-readable sizes, durations, dates, paths
 ├── ui.rs              # Colours, progress bars, confirmations
 ├── app/               # One view per command (info, clean, files, memory, health…)

@@ -1,7 +1,7 @@
 //! Operation journal: what was removed, when, and how to put it back.
 //!
 //! Every run that removes something writes one file under
-//! `~/.local/state/detox-mac/journal`. That file answers the only question
+//! `~/.local/state/detox/journal`. That file answers the only question
 //! that matters after the fact — *what disappeared?* — and, when the entries
 //! went to the trash rather than into the void, it is enough to undo the run.
 
@@ -53,8 +53,8 @@ impl Run {
 /// Directory holding the journal.
 pub fn dir() -> PathBuf {
     match std::env::var_os("XDG_STATE_HOME") {
-        Some(base) if !base.is_empty() => PathBuf::from(base).join("detox-mac/journal"),
-        _ => fsx::home_join(".local/state/detox-mac/journal"),
+        Some(base) if !base.is_empty() => PathBuf::from(base).join("detox/journal"),
+        _ => fsx::home_join(".local/state/detox/journal"),
     }
 }
 
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn undo_never_overwrites_what_came_back() {
-        let dir = std::env::temp_dir().join("detox-mac-test-undo");
+        let dir = std::env::temp_dir().join("detox-test-undo");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

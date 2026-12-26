@@ -9,7 +9,7 @@ use super::{Outcome, ram};
 use crate::format;
 use crate::sys::{cmd, fsx, machine::Machine};
 
-pub const LABEL: &str = "com.detox-mac.watch";
+pub const LABEL: &str = "com.detox.watch";
 /// Seconds between two checks.
 const EVERY: u32 = 900;
 /// The same alert is not repeated within this many seconds.

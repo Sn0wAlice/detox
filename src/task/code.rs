@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_live_rust_profile_only_loses_its_old_incremental_sessions() {
-        let root = std::env::temp_dir().join("detox-mac-test-code-sweep");
+        let root = std::env::temp_dir().join("detox-test-code-sweep");
         let _ = std::fs::remove_dir_all(&root);
         let debug = root.join("target/debug");
         std::fs::create_dir_all(debug.join(".fingerprint")).unwrap();

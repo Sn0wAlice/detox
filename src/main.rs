@@ -1,9 +1,10 @@
-//! `detox-mac` — macOS maintenance from the command line.
+//! `detox` — macOS maintenance from the command line.
 
 mod app;
 mod cli;
 mod config;
 mod format;
+mod migrate;
 mod sys;
 mod task;
 mod tui;
@@ -26,7 +27,13 @@ fn main() -> ExitCode {
         default(info);
     }));
 
-    if app::run(cli::Cli::parse()) {
+    let cli = cli::Cli::parse();
+    if let Err(err) = migrate::run() {
+        eprintln!("detox: {err}");
+        return ExitCode::FAILURE;
+    }
+
+    if app::run(cli) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

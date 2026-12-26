@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn agrees_with_lstat() {
-        let dir = std::env::temp_dir().join("detox-mac-test-bulk");
+        let dir = std::env::temp_dir().join("detox-test-bulk");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("small"), "x").unwrap();

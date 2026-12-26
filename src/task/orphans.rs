@@ -665,7 +665,7 @@ mod tests {
 
     #[test]
     fn extensions_inside_an_application_are_found() {
-        let root = std::env::temp_dir().join("detox-mac-test-nested-bundles");
+        let root = std::env::temp_dir().join("detox-test-nested-bundles");
         let _ = std::fs::remove_dir_all(&root);
         let app = root.join("Demo.app");
 

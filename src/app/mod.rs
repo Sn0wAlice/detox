@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn undo_state_follows_the_trash() {
-        let dir = std::env::temp_dir().join("detox-mac-test-undo-state");
+        let dir = std::env::temp_dir().join("detox-test-undo-state");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let kept = dir.join("kept");

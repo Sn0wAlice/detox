@@ -38,7 +38,7 @@ impl Risk {
     }
 }
 
-/// An area of the disk `detox-mac` knows how to measure and clean.
+/// An area of the disk `detox` knows how to measure and clean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 #[value(rename_all = "kebab-case")]

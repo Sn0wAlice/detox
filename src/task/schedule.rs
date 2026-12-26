@@ -17,7 +17,7 @@ use crate::format;
 use crate::sys::{cmd, fsx};
 
 /// Label of the agent this tool installs for itself.
-pub const LABEL: &str = "com.detox-mac.cleanup";
+pub const LABEL: &str = "com.detox.cleanup";
 
 /// How often the cleanup runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, clap::ValueEnum)]

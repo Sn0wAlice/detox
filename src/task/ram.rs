@@ -495,7 +495,7 @@ fn matches_words(name: &str, query: &str) -> bool {
 
 /// File where `ram` records the list it printed, so that `kill 3` works.
 fn state_path() -> PathBuf {
-    std::env::temp_dir().join("detox-mac-ram.json")
+    std::env::temp_dir().join("detox-ram.json")
 }
 
 /// Remembers the groups that were displayed, in order.

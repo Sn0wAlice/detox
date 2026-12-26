@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn lists_children_and_tells_missing_from_refused() {
-        let dir = std::env::temp_dir().join("detox-mac-test-storage-children");
+        let dir = std::env::temp_dir().join("detox-test-storage-children");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("file"), "x").unwrap();

@@ -507,15 +507,12 @@ mod tests {
         // epoch, which reads as fifty years idle and clears every
         // `--older-than` threshold. Unknown has to fail the filter, not pass
         // it: this is the one direction that deletes something.
-        assert_eq!(
-            age(Path::new("/detox-mac/definitely/not/here")),
-            Duration::ZERO
-        );
+        assert_eq!(age(Path::new("/detox/definitely/not/here")), Duration::ZERO);
     }
 
     #[test]
     fn a_directory_is_as_recent_as_its_newest_child() {
-        let dir = std::env::temp_dir().join("detox-mac-test-residue-age");
+        let dir = std::env::temp_dir().join("detox-test-residue-age");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("build")).unwrap();
         std::fs::write(dir.join("build/artifact.o"), b"x").unwrap();
