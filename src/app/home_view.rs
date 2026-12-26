@@ -312,10 +312,14 @@ impl Home {
         self.filter = filter;
         self.offset = 0;
         let shown = self.shown();
-        if !shown.contains(&self.at)
-            && let Some(&first) = shown.first()
+        // `dns` means Flush DNS, not the letters scattered in "Old downloads".
+        let word = self.filter.to_lowercase();
+        let exact = |i: &usize| TASKS[*i].name.to_lowercase().contains(&word);
+        let best = shown.iter().find(|i| exact(i)).or(shown.first());
+        if !(shown.contains(&self.at) && exact(&self.at))
+            && let Some(&best) = best
         {
-            self.at = first;
+            self.at = best;
         }
     }
 
@@ -854,6 +858,9 @@ mod tests {
             home.key(KeyCode::Char(c), KeyModifiers::NONE);
         }
         assert!(home.shown().is_empty());
+        home.refilter("dns".to_string());
+        assert_eq!(TASKS[home.at].name, "Flush DNS cache");
+        home.refilter("zzz".to_string());
         assert!(matches!(
             home.key(KeyCode::Enter, KeyModifiers::NONE),
             Step::Stay

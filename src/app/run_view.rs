@@ -122,9 +122,7 @@ pub(super) fn measure_live(ctx: &Ctx, targets: &[Target]) -> Vec<clean::Measure>
                     && key.code == KeyCode::Char('c')
                     && key.modifiers.contains(KeyModifiers::CONTROL)
                 {
-                    // Raw mode swallows the signal: do what it would have done.
-                    drop(full);
-                    std::process::exit(130);
+                    tui::interrupt();
                 }
             }
         }

@@ -109,7 +109,10 @@ Requires macOS and Rust 1.85+ (2024 edition).
 `detox` on its own opens a full screen: disk, memory and swap on top, live;
 every task on the left; on the right, what the task in hand would look at (the
 doctor's findings, the heaviest apps, the last measured targets, the journal).
-Enter runs the task, and the screen comes back once you have read its output.
+Enter runs the task on a page of its own: progress, questions and results all
+stay in full screen. `↑↓` scrolls, typing filters the lines, `enter` goes back
+to the menu, `^C` stops a task that is still working. Commands typed in the
+shell (`detox scan`) still print plain text, for pipes and scrollback.
 
 Measuring (`info`, `scan`, `clean`) shows one lane per target on a shared
 clock: what is done, what it found, and what everything is waiting for.
@@ -795,7 +798,8 @@ src/
 ├── ui.rs              # Colours, progress bars, confirmations
 ├── app/               # One view per command (info, clean, files, memory, health…)
 ├── theme.rs           # Colours, bars and filtering shared by the full screens
-├── tui.rs             # Full-screen checklist, yes / no switch
+├── page.rs            # The page a task of the menu runs in
+├── tui.rs             # Who holds the terminal, checklist, yes / no switch
 ├── sys/               # System access
 │   ├── cmd.rs         #   Running external commands
 │   ├── fsx.rs         #   Measuring, walking, trashing and removing files

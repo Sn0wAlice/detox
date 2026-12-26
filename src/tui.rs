@@ -1,12 +1,15 @@
 //! Interactive widgets: a full-screen checklist, and a yes / no switch that
-//! stays in the flow of what was just printed.
+//! stays in the flow of what was just printed. Also who holds the terminal.
 //!
 //! Everything is drawn on stderr, so stdout stays clean for pipes.
 
 use std::fs::File;
 use std::io::{self, IsTerminal, Read, Stderr, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use ratatui::crossterm::cursor::Show;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
     MouseButton, MouseEventKind,
@@ -22,34 +25,119 @@ use ratatui::widgets::Paragraph;
 use ratatui::{Frame, Terminal};
 
 use crate::format;
+use crate::page;
 use crate::theme::{self, BLUE, GREEN, GREY, Theme, bold, fuzzy};
 
 pub type Screen = Terminal<CrosstermBackend<Stderr>>;
 
+/// How many screens are stacked: the first takes the terminal, the last to go
+/// gives it back.
+static DEPTH: AtomicUsize = AtomicUsize::new(0);
+/// Held by whoever reads the keys.
+static KEYBOARD: Mutex<()> = Mutex::new(());
+/// Screens waiting for it.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+/// Set when a screen on top went away: what is on display is not ours.
+static STALE: AtomicBool = AtomicBool::new(false);
+
+type Keyboard = MutexGuard<'static, ()>;
+
+fn keyboard() -> Keyboard {
+    WAITING.fetch_add(1, Ordering::SeqCst);
+    let keys = KEYBOARD.lock().unwrap_or_else(PoisonError::into_inner);
+    WAITING.fetch_sub(1, Ordering::SeqCst);
+    keys
+}
+
+/// For the page behind the others: stands aside for any screen that waits.
+pub fn keyboard_if_free() -> Option<Keyboard> {
+    if WAITING.load(Ordering::SeqCst) > 0 {
+        return None;
+    }
+    KEYBOARD.try_lock().ok()
+}
+
 /// The whole terminal, given back when dropped.
 pub struct Full {
     pub screen: Screen,
+    _keys: Option<Keyboard>,
 }
 
 impl Full {
+    /// Opens a screen, on top of the others, that reads the keys.
     pub fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
+        let keys = keyboard();
+        Self::open(Some(keys))
+    }
+
+    /// Opens a screen others can go on top of. It has to ask for the keyboard.
+    pub fn beneath() -> io::Result<Self> {
+        Self::open(None)
+    }
+
+    fn open(keys: Option<Keyboard>) -> io::Result<Self> {
         // From here on, dropping it undoes whatever was set.
         let mut full = Self {
             screen: Terminal::new(CrosstermBackend::new(io::stderr()))?,
+            _keys: keys,
         };
-        execute!(io::stderr(), EnterAlternateScreen, EnableMouseCapture)?;
+        if DEPTH.fetch_add(1, Ordering::SeqCst) == 0 {
+            take_over()?;
+        }
         full.screen.clear()?;
         Ok(full)
+    }
+
+    /// Starts from a blank screen if another one was drawn over this one.
+    pub fn refresh(&mut self) -> io::Result<()> {
+        if STALE.swap(false, Ordering::SeqCst) {
+            self.screen.clear()?;
+        }
+        Ok(())
     }
 }
 
 impl Drop for Full {
     fn drop(&mut self) {
-        let _ = execute!(io::stderr(), DisableMouseCapture, LeaveAlternateScreen);
-        let _ = disable_raw_mode();
-        let _ = self.screen.show_cursor();
+        STALE.store(true, Ordering::SeqCst);
+        if DEPTH.fetch_sub(1, Ordering::SeqCst) == 1 {
+            give_back();
+            let _ = self.screen.show_cursor();
+        }
     }
+}
+
+fn take_over() -> io::Result<()> {
+    enable_raw_mode()?;
+    execute!(io::stderr(), EnterAlternateScreen, EnableMouseCapture)
+}
+
+fn give_back() {
+    let _ = execute!(
+        io::stderr(),
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        Show
+    );
+    let _ = disable_raw_mode();
+}
+
+/// Runs `work` in the normal terminal, for what has to talk to it (`sudo`).
+pub fn outside<T>(work: impl FnOnce() -> T) -> T {
+    let _keys = keyboard();
+    give_back();
+    let result = work();
+    let _ = take_over();
+    STALE.store(true, Ordering::SeqCst);
+    result
+}
+
+/// What `^C` does outside raw mode, which swallows it: stops this process and
+/// the commands it started.
+pub fn interrupt() -> ! {
+    give_back();
+    let _ = Command::new("/bin/sh").args(["-c", "kill -INT 0"]).status();
+    std::process::exit(130);
 }
 
 /// Whether a widget can be shown at all.
@@ -206,12 +294,15 @@ impl Style {
 
 /// Prints the settled question so it stays in the scrollback.
 fn settle(style: &Style, title: &str, answer: &str) {
-    eprintln!(
+    let line = format!(
         "{} {} {}",
         style.mark(),
         style.bold(title),
         style.accent(answer)
     );
+    if !page::print(&line) {
+        eprintln!("{line}");
+    }
 }
 
 /// Checkboxes. Returns the new state, or `None` when cancelled.
@@ -459,6 +550,9 @@ impl Checklist<'_> {
 /// With `shortcuts`, `y` and `n` answer at once. Without, the user has to
 /// move onto the yes and press Enter: a stray key cannot get through.
 pub fn confirm(question: &str, yes: &str, no: &str, shortcuts: bool, color: bool) -> bool {
+    if let Some(answer) = page::ask(question, yes, no, shortcuts) {
+        return answer;
+    }
     let style = Style(color);
     let Some(mut raw) = Raw::enter() else {
         return false;
@@ -509,15 +603,6 @@ pub fn restore() {
     }
     let _ = execute!(io::stderr(), DisableMouseCapture, LeaveAlternateScreen);
     eprint!("\x1b[?25h");
-}
-
-/// Waits for any key. Used between two actions of the menu.
-pub fn pause(color: bool) {
-    let style = Style(color);
-    if let Some(mut raw) = Raw::enter() {
-        raw.draw(&[style.dim("  press any key to go back to the menu")]);
-        let _ = raw.key();
-    }
 }
 
 #[cfg(test)]

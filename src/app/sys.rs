@@ -37,11 +37,34 @@ pub(super) fn sys(ctx: &Ctx, command: SysCommand) -> bool {
         let Ok(exe) = std::env::current_exe() else {
             return false;
         };
-        return std::process::Command::new("sudo")
-            .arg(exe)
-            .args(["sys", slug, "--yes"])
-            .status()
-            .is_ok_and(|status| status.success());
+        let mut sudo = std::process::Command::new("sudo");
+        sudo.arg(exe).args(["sys", slug, "--yes"]);
+        if !page::is_open() {
+            return sudo.status().is_ok_and(|status| status.success());
+        }
+        // The password is typed in the plain terminal, the outcome is read
+        // on the page.
+        let result = tui::outside(|| {
+            eprintln!(
+                "detox needs admin rights: {}",
+                question.trim_end_matches('?')
+            );
+            sudo.output()
+        });
+        return match result {
+            Ok(out) => {
+                for text in [&out.stdout, &out.stderr] {
+                    for line in String::from_utf8_lossy(text).lines() {
+                        ctx.printer.info(line);
+                    }
+                }
+                out.status.success()
+            }
+            Err(err) => {
+                ctx.printer.error(format!("sudo: {err}"));
+                false
+            }
+        };
     }
 
     if needs_confirmation && !ctx.confirm(question) {

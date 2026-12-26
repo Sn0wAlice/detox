@@ -3,6 +3,8 @@
 use std::io::{self, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
+use crate::page;
+
 /// When to colourise the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ColorChoice {
@@ -75,12 +77,18 @@ impl Printer {
 
     fn line(&self, text: impl AsRef<str>) {
         if !self.quiet {
-            println!("{}", text.as_ref());
+            let text = text.as_ref();
+            if !page::print(text) {
+                println!("{text}");
+            }
         }
     }
 
     /// Section title.
     pub fn heading(&self, text: &str) {
+        if self.quiet || page::heading(text) {
+            return;
+        }
         self.line("");
         self.line(self.paint(BOLD, text));
     }
@@ -113,19 +121,22 @@ impl Printer {
     /// Live log of long work, on stderr above the progress bar.
     pub fn log(&self, text: impl AsRef<str>) {
         if !self.quiet {
-            let clear = if self.animated { CLEAR_LINE } else { "" };
-            eprintln!("{clear}  {}", self.dim(&format!("› {}", text.as_ref())));
+            let line = format!("  {}", self.dim(&format!("› {}", text.as_ref())));
+            if !page::print(&line) {
+                let clear = if self.animated { CLEAR_LINE } else { "" };
+                eprintln!("{clear}{line}");
+            }
         }
     }
 
     /// Warning: always shown, on stderr.
     pub fn warn(&self, text: impl AsRef<str>) {
-        eprintln!("{} {}", self.paint(YELLOW, "!"), text.as_ref());
+        to_stderr(&format!("{} {}", self.paint(YELLOW, "!"), text.as_ref()));
     }
 
     /// Error: always shown, on stderr.
     pub fn error(&self, text: impl AsRef<str>) {
-        eprintln!("{} {}", self.paint(RED, "✗"), text.as_ref());
+        to_stderr(&format!("{} {}", self.paint(RED, "✗"), text.as_ref()));
     }
 
     /// A declined confirmation. Dry runs never ask, so `-n` is always news here.
@@ -186,6 +197,12 @@ impl Printer {
     }
 }
 
+fn to_stderr(line: &str) {
+    if !page::print(line) {
+        eprintln!("{line}");
+    }
+}
+
 /// Minimal progress indicator drawn on a single line of stderr.
 ///
 /// Stdout is left untouched so that piping and `--json` keep working.
@@ -236,7 +253,7 @@ impl Progress {
 
     /// Erases the progress line.
     pub fn finish(&mut self) {
-        if self.enabled && self.last_draw.is_some() {
+        if self.enabled && self.last_draw.is_some() && !page::progress(None) {
             eprint!("{CLEAR_LINE}");
             let _ = io::stderr().flush();
         }
@@ -286,8 +303,10 @@ impl Progress {
             line
         };
 
-        eprint!("{CLEAR_LINE}{line}");
-        let _ = io::stderr().flush();
+        if !page::progress(Some(line.clone())) {
+            eprint!("{CLEAR_LINE}{line}");
+            let _ = io::stderr().flush();
+        }
     }
 }
 

@@ -11,6 +11,7 @@ use crate::cli::{
 };
 use crate::config::Config;
 use crate::format;
+use crate::page;
 use crate::sys::fsx::{self, Disposal};
 use crate::sys::machine::{self, Machine};
 use crate::sys::par;
@@ -188,7 +189,8 @@ fn dispatch(ctx: &Ctx, command: Command) -> bool {
         }
     };
 
-    if ok && mutating && ctx.dry_run && !ctx.json {
+    // A page asks instead.
+    if ok && mutating && ctx.dry_run && !ctx.json && !page::is_open() {
         printer.info("");
         printer.info(printer.dim(&format!("  Looks right? Run it for real: {}", real_run())));
     }
@@ -202,43 +204,52 @@ fn main_menu(ctx: &Ctx) -> bool {
             .ok()
             .and_then(|cli| cli.command)
     };
+    // Kept from one screen to the next, so the shell never flashes between two.
+    let session = match tui::Full::beneath() {
+        Ok(session) => session,
+        Err(err) => {
+            ctx.printer.error(format!("terminal: {err}"));
+            return false;
+        }
+    };
     let mut home = Home::new(ctx);
     let mut ok = true;
 
-    loop {
+    let error = loop {
         let args = match home.pick() {
             Ok(Some(args)) => args,
             Ok(None) => return ok,
-            Err(err) => {
-                ctx.printer.error(format!("terminal: {err}"));
-                return false;
-            }
+            Err(err) => break err,
         };
         let Some(command) = parse(&args) else {
             continue;
         };
-        // A full screen of its own leaves nothing behind to read.
-        let full_screen = matches!(command, Command::Top | Command::Storage);
         let mutating = changes_something(&command);
-        ok = dispatch(ctx, command);
-        // A preview from the menu should be one keypress from the real thing.
-        if ok
-            && mutating
-            && ctx.dry_run
-            && ctx.printer.confirm("Run it for real?")
-            && let Some(again) = parse(&args)
-        {
-            let real = Ctx {
-                dry_run: false,
-                ..ctx.clone()
-            };
-            ok = dispatch(&real, again);
+        let work = || {
+            let ok = dispatch(ctx, command);
+            // A preview from the menu should be one keypress from the real thing.
+            if ok
+                && mutating
+                && ctx.dry_run
+                && ctx.printer.confirm("That was a preview. Run it for real?")
+                && let Some(again) = parse(&args)
+            {
+                let real = Ctx {
+                    dry_run: false,
+                    ..ctx.clone()
+                };
+                return dispatch(&real, again);
+            }
+            ok
+        };
+        match page::run(&args.join(" "), ctx.printer.colored(), work) {
+            Ok(done) => ok = done,
+            Err(err) => break err,
         }
-        if !full_screen || !ok {
-            println!();
-            tui::pause(ctx.printer.colored());
-        }
-    }
+    };
+    drop(session);
+    ctx.printer.error(format!("terminal: {error}"));
+    false
 }
 
 fn choose_targets(ctx: &Ctx, preset: Vec<Target>) -> Option<Vec<Target>> {

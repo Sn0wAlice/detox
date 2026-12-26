@@ -5,6 +5,7 @@ mod cli;
 mod config;
 mod format;
 mod migrate;
+mod page;
 mod sys;
 mod task;
 mod theme;
