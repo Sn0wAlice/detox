@@ -107,6 +107,7 @@ pub fn epoch_now() -> u64 {
 ///
 /// Read once from `date`, which is the only thing on the system that already
 /// knows the user's timezone rules.
+#[cfg(not(windows))]
 fn local_offset() -> i64 {
     use std::sync::OnceLock;
     static OFFSET: OnceLock<i64> = OnceLock::new();
@@ -129,6 +130,9 @@ fn local_offset() -> i64 {
         sign * (hours * 3600 + minutes * 60)
     })
 }
+
+#[cfg(windows)]
+use crate::sys::win::utc_offset as local_offset;
 
 /// Splits a local timestamp into `(year, month, day, hour, minute, second)`.
 fn civil(epoch: u64) -> (i64, u32, u32, u32, u32, u32) {

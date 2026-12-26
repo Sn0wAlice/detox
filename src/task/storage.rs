@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+#[cfg(not(windows))]
 use crate::sys::fsx;
 
 /// A family of folders the user thinks of as one thing.
@@ -12,8 +13,12 @@ pub struct Category {
     pub roots: Vec<PathBuf>,
 }
 
+#[cfg(windows)]
+pub use super::windows::categories;
+
 /// Every category, in display order. The folders never overlap, so the totals
 /// add up; whatever none of them holds is shown as "System & other".
+#[cfg(not(windows))]
 pub fn categories() -> Vec<Category> {
     let home = |paths: &[&str]| paths.iter().map(|p| fsx::home_join(p)).collect();
     let mut apps: Vec<PathBuf> = vec!["/Applications".into()];

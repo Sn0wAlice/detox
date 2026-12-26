@@ -1,8 +1,10 @@
-//! Machine information (macOS).
+//! Machine information.
 
 use serde::Serialize;
 
 use super::cmd;
+#[cfg(windows)]
+use super::win;
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct Machine {
@@ -24,6 +26,7 @@ pub struct Machine {
 /// decides when it starts compressing and swapping.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(windows, allow(dead_code))]
 pub enum Pressure {
     Normal,
     Warn,
@@ -33,6 +36,7 @@ pub enum Pressure {
 }
 
 impl Pressure {
+    #[cfg(not(windows))]
     pub fn collect() -> Self {
         match cmd::sysctl("kern.memorystatus_vm_pressure_level").as_deref() {
             Some("1") => Self::Normal,
@@ -108,7 +112,13 @@ pub struct Swap {
 }
 
 impl Swap {
+    #[cfg(windows)]
+    pub fn collect() -> Self {
+        win::page_file()
+    }
+
     /// Reads `vm.swapusage`: `total = 4096.00M  used = 2520.88M  free = 1575.12M`.
+    #[cfg(not(windows))]
     pub fn collect() -> Self {
         let Some(raw) = cmd::sysctl("vm.swapusage") else {
             return Self::default();
@@ -130,6 +140,7 @@ impl Swap {
 }
 
 /// Parses a `vm.swapusage` size: `4096.00M`, `1.50G`.
+#[cfg(any(not(windows), test))]
 fn parse_swap_size(input: &str) -> Option<u64> {
     let split = input.find(|c: char| !c.is_ascii_digit() && c != '.')?;
     let (number, unit) = input.split_at(split);
@@ -170,9 +181,7 @@ impl Machine {
                 .unwrap_or(0),
             memory: Memory::collect(),
             swap: Swap::collect(),
-            // `/` is the sealed system snapshot: its "used" is macOS alone.
-            // Your files live on the Data volume of the same container.
-            disk: Disk::collect("/System/Volumes/Data").or_else(|| Disk::collect("/")),
+            disk: Disk::main(),
             uptime: uptime(),
             uptime_days: uptime_days(),
             battery: Battery::collect(),
@@ -241,6 +250,12 @@ fn uptime() -> String {
 }
 
 impl Memory {
+    #[cfg(windows)]
+    pub fn collect() -> Self {
+        win::memory()
+    }
+
+    #[cfg(not(windows))]
     pub fn collect() -> Self {
         let total = cmd::sysctl("hw.memsize")
             .and_then(|v| v.parse().ok())
@@ -298,6 +313,22 @@ pub fn free_space(mount: &str) -> Option<u64> {
 }
 
 impl Disk {
+    /// The disk your files live on.
+    pub fn main() -> Option<Self> {
+        #[cfg(windows)]
+        return win::disk(&win::system_drive());
+        // `/` is the sealed system snapshot: its "used" is macOS alone.
+        // Your files live on the Data volume of the same container.
+        #[cfg(not(windows))]
+        Self::collect("/System/Volumes/Data").or_else(|| Self::collect("/"))
+    }
+
+    #[cfg(windows)]
+    pub fn collect(mount: &str) -> Option<Self> {
+        win::disk(mount)
+    }
+
+    #[cfg(not(windows))]
     pub fn collect(mount: &str) -> Option<Self> {
         // `df -k` reports 1 KB blocks, whatever the locale.
         let output = cmd::run("df", &["-k", mount]).ok()?;

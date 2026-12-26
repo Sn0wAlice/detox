@@ -8,6 +8,7 @@
 //! keys. The right pane is a list or a treemap (Ctrl-T) of the same rows.
 
 use std::collections::HashMap;
+#[cfg(not(windows))]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::format;
+#[cfg(not(windows))]
 use crate::sys::cmd;
 use crate::sys::fsx::{self, Disposal};
 use crate::sys::machine::Disk;
@@ -169,7 +171,7 @@ pub fn storage(ctx: &Ctx) -> bool {
 
     let mut app = App {
         ctx,
-        disk: Disk::collect("/System/Volumes/Data").or_else(|| Disk::collect("/")),
+        disk: Disk::main(),
         cats,
         cat: 0,
         sel: 0,
@@ -848,14 +850,21 @@ impl App<'_> {
 
     fn reveal(&mut self) {
         if let Some((path, _)) = self.selected() {
-            let args = [OsStr::new("-R"), path.as_os_str()];
-            if let Err(err) = cmd::run("open", &args) {
+            #[cfg(windows)]
+            let shown = crate::sys::win::reveal(&path);
+            #[cfg(not(windows))]
+            let shown = cmd::run("open", &[OsStr::new("-R"), path.as_os_str()]);
+            if let Err(err) = shown {
                 self.status = Some(err);
             }
         }
     }
 
     fn ask(&mut self) {
+        if cfg!(windows) {
+            self.status = Some("Nothing can be removed on Windows for now.".to_string());
+            return;
+        }
         if self.ctx.disposal() == Disposal::Purge {
             // A permanent delete deserves the typed confirmation of `clean`.
             self.status = Some(
@@ -1496,23 +1505,29 @@ impl App<'_> {
                 self.fg(self.cats[self.cat].color)
                     .add_modifier(Modifier::BOLD),
             )];
+            if !cfg!(windows) {
+                spans.extend(self.theme.keys(&[("^D", "trash them")]));
+            }
             spans.extend(self.theme.keys(&[
-                ("^D", "trash them"),
                 ("space", "toggle"),
                 ("^A", "all / none"),
                 ("esc", "unmark"),
             ]));
             Line::from(spans)
         } else {
-            Line::from(self.theme.keys(&[
+            let mut keys = vec![
                 ("type", "filter"),
                 ("space", "mark"),
                 ("←→", "open"),
                 ("^T", "map / list"),
-                ("^O", "Finder"),
-                ("^D", "trash"),
-                ("esc", "quit"),
-            ]))
+            ];
+            if cfg!(windows) {
+                keys.push(("^O", "Explorer"));
+            } else {
+                keys.extend([("^O", "Finder"), ("^D", "trash")]);
+            }
+            keys.push(("esc", "quit"));
+            Line::from(self.theme.keys(&keys))
         };
         frame.render_widget(Paragraph::new(line), area);
     }

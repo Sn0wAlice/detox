@@ -6,7 +6,7 @@ use super::*;
 
 pub(super) fn info(ctx: &Ctx) -> bool {
     let machine = Machine::collect();
-    let measures = measure_targets(ctx, &Target::QUICK);
+    let measures = measure_targets(ctx, Target::QUICK);
     let reclaimable: u64 = measures.iter().map(|measure| measure.bytes).sum();
     let all_agents = agents::collect();
     let (apple, third_party) = agents::summary(&all_agents);

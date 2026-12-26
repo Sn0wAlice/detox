@@ -69,7 +69,8 @@ pub fn run_in<S: AsRef<OsStr>>(dir: &Path, program: &str, args: &[S]) -> Result<
 
 /// Whether an executable is reachable through `PATH`.
 pub fn exists(program: &str) -> bool {
-    run("which", &[program]).is_ok()
+    let finder = if cfg!(windows) { "where" } else { "which" };
+    run(finder, &[program]).is_ok()
 }
 
 /// Value of a `sysctl` key.

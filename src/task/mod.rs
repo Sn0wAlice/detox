@@ -16,6 +16,8 @@ pub mod schedule;
 pub mod sizes;
 pub mod storage;
 pub mod watch;
+#[cfg(windows)]
+pub mod windows;
 
 use serde::Serialize;
 

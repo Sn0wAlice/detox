@@ -601,6 +601,7 @@ pub fn restore() {
     if let Ok(tty) = File::options().read(true).write(true).open("/dev/tty") {
         let _ = stty(&tty, &["sane"]);
     }
+    let _ = disable_raw_mode();
     let _ = execute!(io::stderr(), DisableMouseCapture, LeaveAlternateScreen);
     eprint!("\x1b[?25h");
 }

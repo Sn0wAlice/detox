@@ -10,7 +10,7 @@ use crate::task::clean::Target;
 use crate::task::schedule::Cadence;
 use crate::ui::ColorChoice;
 
-/// macOS maintenance tool: cleanup, diagnostics and startup agents.
+/// Machine maintenance tool: cleanup, diagnostics and startup agents.
 #[derive(Debug, Parser)]
 #[command(
     name = "detox",
@@ -70,15 +70,19 @@ pub struct Options {
     pub color: ColorChoice,
 }
 
-/// A cleaning target as accepted on the command line, or `all`.
+/// A cleaning target as accepted on the command line, or `all`. Each system
+/// only accepts its own.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 #[value(rename_all = "kebab-case")]
 pub enum TargetArg {
     /// Every target except the iOS simulators, which must be asked for.
     All,
     /// User caches (`~/Library/Caches`).
+    #[cfg_attr(windows, value(skip))]
     Cache,
     /// Caches of sandboxed applications (`~/Library/Containers`).
+    #[cfg_attr(windows, value(skip))]
     ContainerCache,
     /// Electron apps and Chrome: Cache, Code Cache, GPUCache… in Application Support.
     AppCache,
@@ -87,27 +91,51 @@ pub enum TargetArg {
     /// User trash (`~/.Trash`).
     Trash,
     /// User trash plus the trash of every mounted volume.
+    #[cfg_attr(windows, value(skip))]
     TrashAll,
     /// User logs (`~/Library/Logs`).
     Logs,
     /// `.DS_Store` files in the home directory.
+    #[cfg_attr(windows, value(skip))]
     DsStore,
     /// Homebrew download cache.
+    #[cfg_attr(windows, value(skip))]
     Homebrew,
     /// Docker: unused containers, images and build caches.
     Docker,
     /// Xcode build data: DerivedData, DeviceSupport, simulator caches.
+    #[cfg_attr(windows, value(skip))]
     Xcode,
     /// Your projects' build dirs, trimmed: stale artifacts and caches (cargo sweep…).
+    #[cfg_attr(windows, value(skip))]
     Code,
     /// Xcode release archives, with the dSYMs of builds you shipped.
+    #[cfg_attr(windows, value(skip))]
     XcodeArchives,
     /// iOS simulator devices.
+    #[cfg_attr(windows, value(skip))]
     Simulators,
     /// Local backups of iPhones and iPads.
+    #[cfg_attr(windows, value(skip))]
     IosBackups,
     /// Virtual machines and container runtimes.
+    #[cfg_attr(windows, value(skip))]
     Vm,
+    /// Temporary files, yours and those of Windows.
+    #[cfg_attr(not(windows), value(skip))]
+    Temp,
+    /// What Windows Update downloaded.
+    #[cfg_attr(not(windows), value(skip))]
+    Updates,
+    /// Shaders compiled by the graphics drivers.
+    #[cfg_attr(not(windows), value(skip))]
+    Shaders,
+    /// Crash dumps and error reports.
+    #[cfg_attr(not(windows), value(skip))]
+    CrashDumps,
+    /// Thumbnail and icon caches of Explorer.
+    #[cfg_attr(not(windows), value(skip))]
+    Thumbs,
 }
 
 impl TargetArg {
@@ -131,6 +159,11 @@ impl TargetArg {
             TargetArg::Simulators => Some(Target::Simulators),
             TargetArg::IosBackups => Some(Target::IosBackups),
             TargetArg::Vm => Some(Target::Vm),
+            TargetArg::Temp => Some(Target::Temp),
+            TargetArg::Updates => Some(Target::Updates),
+            TargetArg::Shaders => Some(Target::Shaders),
+            TargetArg::CrashDumps => Some(Target::CrashDumps),
+            TargetArg::Thumbs => Some(Target::Thumbs),
         }
     }
 

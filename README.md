@@ -94,6 +94,9 @@ sudo cp target/release/detox /usr/local/bin/
 
 Requires macOS and Rust 1.85+ (2024 edition).
 
+On Windows, only the home screen, `detox scan` and `detox storage` work for now,
+and nothing can be removed.
+
 > Its files live under `~/.config/detox` and `~/.local/state/detox`.
 >
 > Coming from `detox-mac`? Run `cargo uninstall detox-mac` before installing.

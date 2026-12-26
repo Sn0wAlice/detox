@@ -1,4 +1,4 @@
-//! `detox` — macOS maintenance from the command line.
+//! `detox` — machine maintenance from the command line.
 
 mod app;
 mod cli;
@@ -17,10 +17,13 @@ use std::process::ExitCode;
 use clap::Parser;
 
 fn main() -> ExitCode {
-    if cfg!(not(target_os = "macos")) {
-        eprintln!("detox only runs on macOS.");
+    if cfg!(not(any(target_os = "macos", windows))) {
+        eprintln!("detox only runs on macOS and Windows.");
         return ExitCode::FAILURE;
     }
+    // Asking is what turns colours on in the older Windows console.
+    #[cfg(windows)]
+    ratatui::crossterm::ansi_support::supports_ansi();
 
     // `panic = "abort"` skips destructors, so the terminal is restored here.
     let default = std::panic::take_hook();

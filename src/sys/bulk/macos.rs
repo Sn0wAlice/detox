@@ -10,27 +10,7 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
-/// What a walk needs to know about one entry.
-#[derive(Debug, Clone)]
-pub struct Entry {
-    pub name: OsString,
-    pub kind: Kind,
-    /// Bytes allocated on disk (all forks), 0 for directories.
-    pub allocated: u64,
-    pub dev: u64,
-    pub ino: u64,
-    pub nlink: u32,
-    /// `st_flags`, where `SF_DATALESS` marks an iCloud placeholder.
-    pub flags: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    File,
-    Dir,
-    Symlink,
-    Other,
-}
+use super::{Entry, Kind};
 
 #[repr(C)]
 struct AttrList {

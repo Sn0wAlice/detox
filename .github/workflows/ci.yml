@@ -31,3 +31,38 @@ jobs:
 
       - name: Build release
         run: cargo build --release
+
+  windows:
+    name: Windows (read-only port)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup toolchain install stable --component clippy --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The parts that were ported. The other tests assume macOS paths and tools.
+      - name: Test
+        run: >
+          cargo test --locked -- bulk:: win:: storage home_view:: clean:: cli::
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      - name: Scan this machine
+        run: ./target/release/detox.exe scan all
+
+      - name: Refuse to clean
+        run: |
+          ./target/release/detox.exe clean temp --yes
+          if ($LASTEXITCODE -eq 0) { exit 1 } else { exit 0 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: detox-windows
+          path: target/release/detox.exe

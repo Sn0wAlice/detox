@@ -96,6 +96,10 @@ pub fn run(cli: Cli) -> bool {
 
 fn dispatch(ctx: &Ctx, command: Command) -> bool {
     let printer = ctx.printer;
+    if cfg!(windows) && !reads_on_windows(&command) {
+        printer.error("not on Windows yet: only `detox`, `detox scan` and `detox storage` are.");
+        return false;
+    }
     let mutating = changes_something(&command);
     let ok = match command {
         Command::Info => info(ctx),
@@ -104,14 +108,14 @@ fn dispatch(ctx: &Ctx, command: Command) -> bool {
             older_than,
         } => {
             let ctx = with_age(ctx, older_than);
-            scan_targets(&ctx, resolve(&ctx, &targets, &Target::QUICK))
+            scan_targets(&ctx, resolve(&ctx, &targets, Target::QUICK))
         }
         Command::Clean {
             targets,
             older_than,
         } => {
             let ctx = with_age(ctx, older_than);
-            let chosen = resolve(&ctx, &targets, &Target::DEFAULT);
+            let chosen = resolve(&ctx, &targets, Target::DEFAULT);
             let chosen = if targets.is_empty() {
                 choose_targets(&ctx, chosen)
             } else {
@@ -290,6 +294,15 @@ fn choose_targets(ctx: &Ctx, preset: Vec<Target>) -> Option<Vec<Target>> {
             .zip(state)
             .filter_map(|(target, on)| on.then_some(*target))
             .collect(),
+    )
+}
+
+/// What was ported to Windows. A list of what is allowed, so that a new
+/// command stays out until somebody has looked at it there.
+fn reads_on_windows(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Scan { .. } | Command::Storage | Command::Completions { .. }
     )
 }
 

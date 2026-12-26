@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -22,7 +23,7 @@ use crate::sys::{bulk, par};
 
 /// Home directory of the current user.
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(PathBuf::from)
         .unwrap_or_default()
 }
@@ -82,13 +83,14 @@ impl<'a> Policy<'a> {
 
 /// Bytes a file really occupies: allocated blocks, so sparse and transparently
 /// compressed files are not overstated.
+#[cfg(unix)]
 fn occupied(meta: &fs::Metadata) -> u64 {
     meta.blocks().saturating_mul(512)
 }
 
 /// `SF_DATALESS`: the file belongs to iCloud and its content is not on this
-/// disk. Only macOS has the flag.
-const SF_DATALESS: u32 = 0x4000_0000;
+/// disk. The Windows listing sets it for OneDrive.
+pub const SF_DATALESS: u32 = 0x4000_0000;
 
 #[cfg(target_os = "macos")]
 fn has_dataless_flag(meta: &fs::Metadata) -> bool {
@@ -96,15 +98,11 @@ fn has_dataless_flag(meta: &fs::Metadata) -> bool {
     meta.st_flags() & SF_DATALESS != 0
 }
 
-#[cfg(not(target_os = "macos"))]
-fn has_dataless_flag(_meta: &fs::Metadata) -> bool {
-    false
-}
-
 /// Whether a path is an iCloud placeholder rather than a real file.
 ///
 /// It takes no space, so counting it would inflate every total — and deleting
 /// it would remove the real file from iCloud, on every device.
+#[cfg(unix)]
 pub fn is_evicted(path: &Path, meta: &fs::Metadata) -> bool {
     if has_dataless_flag(meta) {
         return true;
@@ -171,7 +169,10 @@ impl Sizer {
             return self.count_file(path, &meta);
         }
 
+        #[cfg(unix)]
         let mut total = occupied(&meta);
+        #[cfg(windows)]
+        let mut total = 0;
         match fs::read_dir(path) {
             Ok(entries) => {
                 for entry in entries.flatten() {
@@ -185,6 +186,18 @@ impl Sizer {
 
     /// Counts a file once, however many hard links point at it, and never
     /// counts one that is not really here.
+    #[cfg(windows)]
+    fn count_file(&mut self, path: &Path, _meta: &fs::Metadata) -> u64 {
+        match bulk::entry(path) {
+            Ok(entry) => self.count_entry(&entry),
+            Err(err) => {
+                self.note(path, &err);
+                0
+            }
+        }
+    }
+
+    #[cfg(unix)]
     fn count_file(&mut self, path: &Path, meta: &fs::Metadata) -> u64 {
         if is_evicted(path, meta) {
             self.evicted += 1;
@@ -326,7 +339,11 @@ pub fn has_full_disk_access() -> bool {
 
 /// The sentence to show when directories could not be read.
 pub fn full_disk_access_hint() -> &'static str {
-    "grant Full Disk Access to your terminal in System Settings › Privacy & Security"
+    if cfg!(windows) {
+        "run detox from an administrator terminal to read them"
+    } else {
+        "grant Full Disk Access to your terminal in System Settings › Privacy & Security"
+    }
 }
 
 // ── removal ─────────────────────────────────────────────────────────────────
@@ -392,8 +409,18 @@ impl Removal {
     }
 }
 
+/// Refuses to remove anything on Windows. Before lifting this: exclusion
+/// patterns only split paths on `/`, so they would protect nothing there.
+fn may_remove() -> io::Result<()> {
+    if cfg!(windows) {
+        return Err(io::Error::other("detox only reads on Windows for now"));
+    }
+    Ok(())
+}
+
 /// Removes an entry (file, link or directory) without following symlinks.
 fn remove_for_good(path: &Path, dry_run: bool) -> io::Result<()> {
+    may_remove()?;
     if dry_run {
         return Ok(());
     }
@@ -420,13 +447,18 @@ pub fn trash_dir_for(path: &Path) -> PathBuf {
 /// Numeric id of the current user, read from the ownership of its own home
 /// directory — no libc binding needed for a single number.
 pub fn uid() -> u32 {
-    fs::metadata(home()).map(|meta| meta.uid()).unwrap_or(0)
+    #[cfg(unix)]
+    return fs::metadata(home()).map(|meta| meta.uid()).unwrap_or(0);
+    // The temporary folder is already the user's own.
+    #[cfg(windows)]
+    0
 }
 
 /// Moves an entry to the trash, returning where it landed.
 ///
 /// A name already taken in the trash is never overwritten.
 pub fn move_to_trash(path: &Path, dry_run: bool) -> io::Result<PathBuf> {
+    may_remove()?;
     let trash = trash_dir_for(path);
     let name = path
         .file_name()
@@ -746,6 +778,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn icloud_placeholders_are_recognised() {
         let dir = temp_dir("icloud");

@@ -101,7 +101,10 @@ pub(super) fn scan_targets(ctx: &Ctx, targets: Vec<Target>) -> bool {
             fsx::full_disk_access_hint()
         ));
     }
-    render_next_clean(p, &measures);
+    // Nothing to run next where nothing can be cleaned.
+    if !cfg!(windows) {
+        render_next_clean(p, &measures);
+    }
     true
 }
 
