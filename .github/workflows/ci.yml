@@ -43,9 +43,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-
       # The parts that were ported. The other tests assume macOS paths and tools.
       - name: Test
         run: >
@@ -66,3 +63,7 @@ jobs:
         with:
           name: detox-windows
           path: target/release/detox.exe
+
+      # Last: a new lint must not hide what the program does.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings

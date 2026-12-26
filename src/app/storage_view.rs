@@ -1156,7 +1156,7 @@ impl App<'_> {
                     self.fg(if cat.total.is_some() { BRIGHT } else { GREY }),
                 ),
             ];
-            let fraction = (largest > 0.0 && cat.total.is_some()).then(|| cat.shown / largest);
+            let fraction = (largest > 0.0 && cat.total.is_some()).then_some(cat.shown / largest);
             spans.extend(self.theme.bar(fraction, 6, cat.color));
             if marked > 0 {
                 spans.push(Span::styled(format!(" ●{marked}"), self.fg(cat.color)));
