@@ -2,6 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod apps;
+pub mod leftovers;
+pub mod tasks;
+
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
     FOLDERID_Videos,
@@ -9,7 +13,8 @@ use windows_sys::Win32::UI::Shell::{
 
 use super::clean::Target;
 use super::storage::Category;
-use crate::sys::fsx;
+use crate::sys::fsx::{self, Policy, Removal};
+use crate::sys::win::recycle::{self, Item};
 use crate::sys::win::{folder, known_folder, system_drive};
 
 /// Paths under a folder named by an environment variable.
@@ -122,6 +127,58 @@ pub fn paths(target: Target) -> Vec<PathBuf> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// What this user deleted at least so many days ago, on every drive.
+pub fn deleted(min_age_days: u64) -> (Vec<Item>, usize) {
+    let (mut items, denied) = recycle::items(&recycle::bins());
+    let now = crate::format::epoch_now();
+    items.retain(|item| now.saturating_sub(item.deleted) / 86_400 >= min_age_days);
+    (items, denied)
+}
+
+/// Removes deleted items for good. An exclusion names where the item was: its
+/// name in the bin means nothing to anybody.
+pub fn empty(mut items: Vec<Item>, policy: &Policy) -> Removal {
+    let before = items.len();
+    items.retain(|item| !policy.excludes.blocks(&item.original));
+    let contents: Vec<PathBuf> = items.iter().map(|item| item.content.clone()).collect();
+    let mut removal = fsx::remove_entries(&contents, policy);
+    removal.excluded += before - items.len();
+    if !policy.dry_run {
+        contents.iter().for_each(|content| recycle::forget(content));
+        recycle::refresh();
+    }
+    removal
+}
+
+/// Running programs whose cache `app-cache` empties, by the name of their
+/// folder: `…\Google\Chrome\User Data` is `chrome.exe`.
+pub fn running_browsers() -> Vec<String> {
+    let caches: Vec<String> = paths(Target::AppCache)
+        .iter()
+        .filter(|path| path.exists())
+        .map(|path| path.to_string_lossy().to_lowercase())
+        .collect();
+    let mut names: Vec<String> = crate::sys::win::process::list()
+        .iter()
+        .map(|process| process.name.to_lowercase())
+        .filter(|name| {
+            let stem = name.trim_end_matches(".exe");
+            let folder = match stem {
+                "msedge" => "edge",
+                "brave" => "brave-browser",
+                "ms-teams" => "msteams",
+                other => other,
+            };
+            caches
+                .iter()
+                .any(|path| path.split('\\').any(|part| part == folder))
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// What a folder holds; nothing when it is missing or refused.

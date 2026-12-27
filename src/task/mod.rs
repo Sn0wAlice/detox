@@ -1,5 +1,6 @@
 //! Maintenance tasks, independent of how results are displayed.
 
+#[cfg_attr(windows, path = "windows/agents.rs")]
 pub mod agents;
 pub mod clean;
 pub mod code;
@@ -13,7 +14,9 @@ pub mod linux;
 pub mod linux_apps;
 #[cfg(target_os = "linux")]
 pub mod linux_proc;
+#[cfg_attr(windows, path = "windows/login.rs")]
 pub mod login;
+#[cfg_attr(windows, path = "windows/maintenance.rs")]
 pub mod maintenance;
 pub mod orphans;
 pub mod ram;
@@ -173,6 +176,7 @@ impl Outcome {
         self
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn push(&mut self, message: impl Into<String>) {
         self.messages.push(message.into());
     }

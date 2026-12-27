@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_modified_entry_is_measured_again() {
-        let dir = std::env::temp_dir().join("detox-test-sizes");
+        let dir = std::env::temp_dir().join(format!("detox-test-sizes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.txt");

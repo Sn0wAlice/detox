@@ -78,7 +78,13 @@ fn cmd_load() -> String {
     load.split(' ').next().unwrap_or_default().to_string()
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Windows keeps no load average: nothing is shown rather than a zero.
+#[cfg(windows)]
+fn cmd_load() -> String {
+    String::new()
+}
+
+#[cfg(target_os = "macos")]
 fn cmd_load() -> String {
     crate::sys::cmd::sysctl("vm.loadavg")
         .and_then(|raw| {
@@ -327,7 +333,7 @@ impl Top {
             Span::styled(word, bold().patch(t.fg(color))),
             grey("   swap ".to_string()),
             Span::styled(format::size(snapshot.swap.used), bold()),
-            grey("   load ".to_string()),
+            grey(if self.load.is_empty() { "" } else { "   load " }.to_string()),
             Span::styled(self.load.clone(), bold()),
         ]);
         frame.render_widget(Paragraph::new(vec![Line::from(t.title("top")), line]), area);

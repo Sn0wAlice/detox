@@ -7,10 +7,15 @@
 use std::path::PathBuf;
 
 use super::health::{self, Level};
+#[cfg(windows)]
+use super::windows::tasks;
 use super::{Outcome, ram};
 use crate::format;
-use crate::sys::{cmd, fsx, machine::Machine};
+#[cfg(not(windows))]
+use crate::sys::cmd;
+use crate::sys::{fsx, machine::Machine};
 
+#[cfg(not(windows))]
 pub const LABEL: &str = "com.detox.watch";
 /// Seconds between two checks.
 const EVERY: u32 = 900;
@@ -20,7 +25,7 @@ const QUIET_FOR: u64 = 2 * 3600;
 #[cfg(target_os = "linux")]
 pub use super::systemd::watch_path as plist_path;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub fn plist_path() -> PathBuf {
     fsx::home_join(&format!("Library/LaunchAgents/{LABEL}.plist"))
 }
@@ -32,6 +37,12 @@ fn state_path() -> PathBuf {
         .join("watch.last")
 }
 
+#[cfg(windows)]
+pub fn installed() -> bool {
+    tasks::query(tasks::WATCH).is_some()
+}
+
+#[cfg(not(windows))]
 pub fn installed() -> bool {
     plist_path().exists()
 }
@@ -41,8 +52,27 @@ pub fn set(on: bool, dry_run: bool) -> Outcome {
     super::systemd::watch(on, EVERY / 60, dry_run)
 }
 
+/// Installs (`on`) or removes the task.
+#[cfg(windows)]
+pub fn set(on: bool, dry_run: bool) -> Outcome {
+    if !on {
+        return tasks::uninstall(tasks::WATCH, "Watchdog removed", dry_run);
+    }
+    let minutes = EVERY / 60;
+    if !dry_run
+        && let Err(err) = tasks::install(tasks::WATCH, "watch check", &tasks::every(minutes))
+    {
+        return Outcome::failed("Watchdog", err);
+    }
+    Outcome::ok("Watchdog on", dry_run)
+        .with(format!(
+            "checks every {minutes} min, notifies when it matters"
+        ))
+        .with(tasks::shown(tasks::WATCH).to_string_lossy())
+}
+
 /// Installs (`on`) or removes the agent.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub fn set(on: bool, dry_run: bool) -> Outcome {
     let path = plist_path();
     let shown = format::tilde(&path);
@@ -134,15 +164,19 @@ pub fn check() {
         Some(fix) => format!("{} — {fix}", worst.text),
         None => worst.text.clone(),
     };
-    if cfg!(target_os = "linux") {
-        if let Err(err) = cmd::run("notify-send", &["--app-name=detox", "detox", &body]) {
-            eprintln!("notify-send: {err}");
-        }
-        return;
+    #[cfg(target_os = "linux")]
+    if let Err(err) = cmd::run("notify-send", &["--app-name=detox", "detox", &body]) {
+        eprintln!("notify-send: {err}");
     }
+    #[cfg(windows)]
+    if let Err(err) = tasks::notify(&body) {
+        eprintln!("detox: {body}\ndetox: no notification: {err}");
+    }
+    #[cfg(target_os = "macos")]
     let script = format!(
         "display notification \"{}\" with title \"detox\"",
         body.replace(['"', '\\'], "")
     );
+    #[cfg(target_os = "macos")]
     let _ = cmd::run("osascript", &["-e", &script]);
 }

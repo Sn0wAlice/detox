@@ -57,13 +57,6 @@ impl Scope {
     }
 }
 
-/// Whose agents are never touched.
-pub const VENDOR: &str = if cfg!(target_os = "linux") {
-    "from packages"
-} else {
-    "Apple"
-};
-
 /// A startup agent.
 #[derive(Debug, Clone, Serialize)]
 pub struct Agent {

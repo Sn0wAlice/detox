@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Serialize;
 
 use crate::format;
-use crate::sys::{cmd, fsx};
+#[cfg(not(windows))]
+use crate::sys::cmd;
+use crate::sys::fsx;
 
 /// An item weighed on disk.
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +65,7 @@ pub fn app_name(path: &Path) -> String {
 /// Sizing is the slow part, so it is left to the caller: it can report
 /// progress while walking this list.
 #[cfg(not(target_os = "linux"))]
+#[cfg_attr(windows, allow(dead_code))]
 pub fn application_bundles() -> Vec<PathBuf> {
     let roots = [
         PathBuf::from("/Applications"),
@@ -88,6 +91,7 @@ pub fn application_bundles() -> Vec<PathBuf> {
 
 /// Measures one application bundle.
 #[cfg(not(target_os = "linux"))]
+#[cfg_attr(windows, allow(dead_code))]
 pub fn measure_application(path: &Path) -> Entry {
     Entry {
         name: app_name(path),
@@ -145,17 +149,33 @@ pub fn large_files(
 ///
 /// One `mdls` for every path: each call costs about 60 ms of Spotlight
 /// start-up, which a list of applications paid once per entry.
+#[cfg(windows)]
+pub fn days_since_used(paths: &[PathBuf]) -> Vec<Option<u64>> {
+    // A program opened from there is read again, which its folder's own date
+    // never shows. An antivirus reads too: at worst a file looks used.
+    let used = |path: &PathBuf| {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        let latest = [meta.created(), meta.modified(), meta.accessed()]
+            .into_iter()
+            .flatten()
+            .max()?;
+        Some(latest.elapsed().map_or(0, |since| since.as_secs() / 86_400))
+    };
+    paths.iter().map(used).collect()
+}
+
+#[cfg(not(windows))]
 pub fn days_since_used(paths: &[PathBuf]) -> Vec<Option<u64>> {
     #[cfg(target_os = "linux")]
     return paths
         .iter()
         .map(|path| super::linux_apps::days_since_used(path))
         .collect();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     days_by_spotlight(paths)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn days_by_spotlight(paths: &[PathBuf]) -> Vec<Option<u64>> {
     let now = format::epoch_now();
     let mut days = Vec::with_capacity(paths.len());
@@ -198,6 +218,7 @@ fn days_by_spotlight(paths: &[PathBuf]) -> Vec<Option<u64>> {
 /// application installed last week cannot have been idle for a year.
 ///
 /// `launch` is what [`days_since_used`] said for it.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn application_last_use(bundle: &Path, launch: Option<u64>) -> (u64, Evidence) {
     // Linux remembers no launch: what `launch` says is when the file came.
     #[cfg(target_os = "linux")]
@@ -218,6 +239,7 @@ pub fn application_last_use(bundle: &Path, launch: Option<u64>) -> (u64, Evidenc
 ///
 /// The later two are closures because reaching for them means walking the
 /// home library, which is wasted work when Spotlight already knew.
+#[cfg_attr(windows, allow(dead_code))]
 fn resolve(
     launch: Option<u64>,
     traces: impl FnOnce() -> Option<u64>,
@@ -236,6 +258,7 @@ fn resolve(
 ///
 /// The most recent of its support files wins: caches go stale, preferences do
 /// not, and either one being touched means the application ran.
+#[cfg_attr(windows, allow(dead_code))]
 fn days_since_traces(bundle: &Path) -> Option<u64> {
     let mut latest = 0;
 

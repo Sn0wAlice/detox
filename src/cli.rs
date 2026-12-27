@@ -76,7 +76,11 @@ pub struct Options {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 #[value(rename_all = "kebab-case")]
 pub enum TargetArg {
-    /// Every target except the iOS simulators, which must be asked for.
+    #[cfg_attr(
+        not(windows),
+        doc = "Every target except the iOS simulators, which must be asked for."
+    )]
+    #[cfg_attr(windows, doc = "Every target.")]
     #[cfg_attr(
         target_os = "linux",
         value(help = "Every target, less your data: `trash-all` and `vm` must be asked for")
@@ -96,7 +100,14 @@ pub enum TargetArg {
         value(help = "Caches of Flatpak and Snap applications")
     )]
     ContainerCache,
-    /// Electron apps and Chrome: Cache, Code Cache, GPUCache… in Application Support.
+    #[cfg_attr(
+        not(windows),
+        doc = "Electron apps and Chrome: Cache, Code Cache, GPUCache… in Application Support."
+    )]
+    #[cfg_attr(
+        windows,
+        doc = "Browsers and Electron apps: Cache, Code Cache, GPUCache…"
+    )]
     #[cfg_attr(
         target_os = "linux",
         value(help = "Electron apps and Chrome: Cache, Code Cache, GPUCache… in `~/.config`")
@@ -104,7 +115,8 @@ pub enum TargetArg {
     AppCache,
     /// Global caches of the package managers (npm, cargo, gradle…).
     PkgCache,
-    /// User trash (`~/.Trash`).
+    #[cfg_attr(not(windows), doc = "User trash (`~/.Trash`).")]
+    #[cfg_attr(windows, doc = "Your Recycle Bin, on every drive.")]
     #[cfg_attr(
         target_os = "linux",
         value(help = "User trash (`~/.local/share/Trash`)")
@@ -113,7 +125,8 @@ pub enum TargetArg {
     /// User trash plus the trash of every mounted volume.
     #[cfg_attr(windows, value(skip))]
     TrashAll,
-    /// User logs (`~/Library/Logs`).
+    #[cfg_attr(not(windows), doc = "User logs (`~/Library/Logs`).")]
+    #[cfg_attr(windows, doc = "Logs of Windows: updates, servicing, setup.")]
     #[cfg_attr(
         target_os = "linux",
         value(help = "User logs (X session, npm, Electron apps)")
@@ -229,7 +242,11 @@ pub enum Command {
 
     /// What is wrong with the machine right now, and the command for each.
     Doctor {
-        /// Open the Full Disk Access settings when it is missing.
+        #[cfg_attr(
+            not(windows),
+            doc = "Open the Full Disk Access settings when it is missing."
+        )]
+        #[cfg_attr(windows, doc = "Say how to read what only an administrator can.")]
         #[cfg_attr(
             target_os = "linux",
             arg(help = "Nothing to open on Linux: every fix is a command")
@@ -296,7 +313,8 @@ pub enum Command {
         #[arg(short, long, value_name = "N", default_value_t = 15)]
         top: usize,
 
-        /// Include macOS and Apple processes.
+        #[cfg_attr(not(windows), doc = "Include macOS and Apple processes.")]
+        #[cfg_attr(windows, doc = "Include the processes of Windows.")]
         #[cfg_attr(
             target_os = "linux",
             arg(help = "Include the processes of the system and of the session")
@@ -338,11 +356,22 @@ pub enum Command {
         #[arg(value_name = "TARGET", required = true, num_args = 1..)]
         target: Vec<String>,
 
-        /// Send SIGKILL instead of SIGTERM (no chance to save).
+        #[cfg_attr(
+            not(windows),
+            doc = "Send SIGKILL instead of SIGTERM (no chance to save)."
+        )]
+        #[cfg_attr(
+            windows,
+            doc = "End it at once instead of closing its windows (no chance to save)."
+        )]
         #[arg(short, long)]
         force: bool,
 
-        /// Allow targeting a macOS component or an Apple application.
+        #[cfg_attr(
+            not(windows),
+            doc = "Allow targeting a macOS component or an Apple application."
+        )]
+        #[cfg_attr(windows, doc = "Allow targeting a component of Windows.")]
         #[cfg_attr(
             target_os = "linux",
             arg(help = "Allow targeting a part of the system or of the session")
@@ -351,9 +380,17 @@ pub enum Command {
         system: bool,
     },
 
-    /// Remove an application and everything it left behind.
+    #[cfg_attr(
+        not(windows),
+        doc = "Remove an application and everything it left behind."
+    )]
+    #[cfg_attr(windows, doc = "Run the uninstaller of an application.")]
     Uninstall {
-        /// Application name, as it appears in the Applications folder.
+        #[cfg_attr(
+            not(windows),
+            doc = "Application name, as it appears in the Applications folder."
+        )]
+        #[cfg_attr(windows, doc = "Application name, as `detox apps` shows it.")]
         #[cfg_attr(
             target_os = "linux",
             arg(help = "Application name, as `detox apps` shows it")
@@ -362,7 +399,8 @@ pub enum Command {
         target: Vec<String>,
     },
 
-    /// Run a cleanup on its own, through launchd.
+    #[cfg_attr(not(windows), doc = "Run a cleanup on its own, through launchd.")]
+    #[cfg_attr(windows, doc = "Run a cleanup on its own, through the Task Scheduler.")]
     #[cfg_attr(
         target_os = "linux",
         command(about = "Run a cleanup on its own, through a systemd timer")
@@ -373,7 +411,8 @@ pub enum Command {
         #[arg(value_name = "WHEN")]
         when: Option<Cadence>,
 
-        /// Targets to clean (default: cache, logs).
+        #[cfg_attr(not(windows), doc = "Targets to clean (default: cache, logs).")]
+        #[cfg_attr(windows, doc = "Targets to clean (default: temp, crash-dumps).")]
         #[arg(short, long, value_name = "TARGET", num_args = 1..)]
         targets: Vec<TargetArg>,
 
@@ -388,9 +427,11 @@ pub enum Command {
         #[arg(long)]
         clean: bool,
 
-        /// Restrict to these bundle identifiers.
+        #[cfg_attr(not(windows), doc = "Restrict to these bundle identifiers.")]
+        #[cfg_attr(windows, doc = "Restrict to these packages.")]
+        #[cfg_attr(not(windows), arg(value_name = "BUNDLE_ID"))]
+        #[cfg_attr(windows, arg(value_name = "PACKAGE"))]
         #[cfg_attr(target_os = "linux", arg(help = "Restrict to these applications"))]
-        #[arg(value_name = "BUNDLE_ID")]
         only: Vec<String>,
 
         /// Number of applications shown (0 = all).
@@ -412,7 +453,8 @@ pub enum Command {
         id: Option<String>,
     },
 
-    /// Manage startup agents and daemons.
+    #[cfg_attr(not(windows), doc = "Manage startup agents and daemons.")]
+    #[cfg_attr(windows, doc = "Manage what starts with Windows.")]
     Agents {
         #[command(subcommand)]
         command: AgentCommand,
@@ -545,7 +587,8 @@ impl DevFilter {
 
 #[derive(Debug, Subcommand)]
 pub enum AgentCommand {
-    /// List installed agents.
+    #[cfg_attr(not(windows), doc = "List installed agents.")]
+    #[cfg_attr(windows, doc = "List startup programs and services.")]
     List {
         /// Show third-party agents only.
         #[arg(short, long)]
@@ -556,7 +599,14 @@ pub enum AgentCommand {
         scope: Option<Scope>,
     },
 
-    /// Disable third-party agents (`launchctl unload`, without deleting).
+    #[cfg_attr(
+        not(windows),
+        doc = "Disable third-party agents (`launchctl unload`, without deleting)."
+    )]
+    #[cfg_attr(
+        windows,
+        doc = "Disable third-party startup programs, as the Task Manager does."
+    )]
     #[cfg_attr(
         target_os = "linux",
         command(about = "Disable units (`systemctl disable --now`, without deleting)")
@@ -566,7 +616,8 @@ pub enum AgentCommand {
         selection: Selection,
     },
 
-    /// Re-enable third-party agents (`launchctl load`).
+    #[cfg_attr(not(windows), doc = "Re-enable third-party agents (`launchctl load`).")]
+    #[cfg_attr(windows, doc = "Re-enable third-party startup programs.")]
     #[cfg_attr(
         target_os = "linux",
         command(about = "Enable units again (`systemctl enable --now`)")
@@ -576,7 +627,14 @@ pub enum AgentCommand {
         selection: Selection,
     },
 
-    /// Remove third-party agents (their definition goes to the trash).
+    #[cfg_attr(
+        not(windows),
+        doc = "Remove third-party agents (their definition goes to the trash)."
+    )]
+    #[cfg_attr(
+        windows,
+        doc = "Remove third-party startup programs (prints the way back)."
+    )]
     Remove {
         #[command(flatten)]
         selection: Selection,
@@ -584,7 +642,8 @@ pub enum AgentCommand {
 
     /// Stop apps from opening at login (none named: pick from a list).
     Login {
-        /// Login item names, as System Settings shows them.
+        #[cfg_attr(not(windows), doc = "Login item names, as System Settings shows them.")]
+        #[cfg_attr(windows, doc = "Names, as `detox agents list` shows them.")]
         #[cfg_attr(
             target_os = "linux",
             arg(help = "Names, as `detox agents list` shows them")
@@ -597,7 +656,14 @@ pub enum AgentCommand {
 /// Agent selection: explicit labels, or every third-party agent.
 #[derive(Debug, Args)]
 pub struct Selection {
-    /// Labels to act on (e.g. com.docker.helper). None: pick from a list.
+    #[cfg_attr(
+        not(windows),
+        doc = "Labels to act on (e.g. com.docker.helper). None: pick from a list."
+    )]
+    #[cfg_attr(
+        windows,
+        doc = "Names to act on (e.g. OneDrive). None: pick from a list."
+    )]
     #[cfg_attr(
         target_os = "linux",
         arg(help = "Units to act on (e.g. backup.timer). None: pick from a list")
@@ -605,7 +671,14 @@ pub struct Selection {
     #[arg(value_name = "LABEL")]
     pub labels: Vec<String>,
 
-    /// Every third-party agent. Apple agents are never touched.
+    #[cfg_attr(
+        not(windows),
+        doc = "Every third-party agent. Apple agents are never touched."
+    )]
+    #[cfg_attr(
+        windows,
+        doc = "Every third-party one. Those of Windows are never touched."
+    )]
     #[cfg_attr(
         target_os = "linux",
         arg(help = "Every unit you or an installer wrote. Those of a package are never touched")
@@ -629,27 +702,30 @@ pub enum WatchState {
 
 #[derive(Debug, Subcommand)]
 pub enum SysCommand {
-    /// Flush the DNS cache (sudo).
+    #[cfg_attr(not(windows), doc = "Flush the DNS cache (sudo).")]
+    #[cfg_attr(windows, doc = "Flush the DNS cache.")]
     Dns,
     /// Rebuild the Spotlight index (sudo).
-    #[cfg_attr(target_os = "linux", command(hide = true))]
+    #[cfg_attr(not(target_os = "macos"), command(hide = true))]
     Spotlight,
     /// Free inactive memory (sudo).
+    #[cfg_attr(windows, command(hide = true))]
     #[cfg_attr(
         target_os = "linux",
         command(about = "Drop the files kept in memory (sudo)")
     )]
     Memory,
     /// Purge local Time Machine snapshots.
-    #[cfg_attr(target_os = "linux", command(hide = true))]
+    #[cfg_attr(not(target_os = "macos"), command(hide = true))]
     Snapshots,
     /// Delete simulator devices whose runtime is gone.
-    #[cfg_attr(target_os = "linux", command(hide = true))]
+    #[cfg_attr(not(target_os = "macos"), command(hide = true))]
     Simulators,
     /// Keep project build dirs out of Time Machine (target, node_modules…).
-    #[cfg_attr(target_os = "linux", command(hide = true))]
+    #[cfg_attr(not(target_os = "macos"), command(hide = true))]
     ExcludeBuilds,
-    /// List available macOS updates.
+    #[cfg_attr(not(windows), doc = "List available macOS updates.")]
+    #[cfg_attr(windows, doc = "List available Windows updates.")]
     #[cfg_attr(
         target_os = "linux",
         command(about = "List the updates your package manager knows of")

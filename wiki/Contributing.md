@@ -6,8 +6,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-CI runs the three on macOS, and the first two on Linux. On Windows it runs Clippy and the tests of the
-ported parts.
+CI runs the three on macOS, and Clippy and the tests on Linux and Windows.
 
 ## Rules of the code
 

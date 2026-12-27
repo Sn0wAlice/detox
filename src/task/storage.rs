@@ -2,11 +2,11 @@
 
 use std::fs;
 use std::io;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use std::path::Path;
 use std::path::PathBuf;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use crate::sys::fsx::home_join;
 
 /// A family of folders the user thinks of as one thing.
@@ -18,7 +18,7 @@ pub struct Category {
 #[cfg(target_os = "linux")]
 pub use super::linux::{categories, keep};
 #[cfg(windows)]
-pub use super::windows::categories;
+pub use {super::windows::categories, crate::sys::win::guard::keep};
 
 /// Every category, in display order. One may hold the folder of another
 /// (`Home folder` holds them all): the most precise keeps it, see `children`,
@@ -106,7 +106,7 @@ pub fn categories() -> Vec<Category> {
 
 /// Why something listed here must not be moved to the trash, if so. The view
 /// shows the whole disk; what it offers to remove stays the user's own files.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub fn keep(path: &Path) -> Option<&'static str> {
     let Ok(inside) = path.strip_prefix(home_join("")) else {
         let removable = ["/Applications", "/private/tmp"];

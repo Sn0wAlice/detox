@@ -1,17 +1,14 @@
 //! `ram`, `inspect`, `kill`.
 
 use super::*;
+use crate::sys::by_os;
 
 // ── memory ──────────────────────────────────────────────────────────────────
 
 /// Takes a snapshot while showing a spinner, since it takes about a second.
 pub(super) fn memory_snapshot(ctx: &Ctx, include_system: bool) -> ram::Snapshot {
     let mut progress = ctx.printer.spinner("Reading processes");
-    progress.tick(if cfg!(target_os = "linux") {
-        "/proc"
-    } else {
-        "ps, top, launchd"
-    });
+    progress.tick(by_os("ps, top, launchd", "/proc", "processes, startup"));
     let snapshot = ram::snapshot(include_system);
     progress.finish();
     snapshot
@@ -46,11 +43,14 @@ pub(super) fn memory(ctx: &Ctx, top: usize, all: bool, detail: bool, min: u64) -
     p.field(
         "Physical",
         format!(
-            "{} — {} used, {} free, {} inactive",
+            "{} — {} used, {} free{}",
             format::size(memory.total),
             format::size(memory.used),
             format::size(memory.free),
-            format::size(memory.inactive)
+            match memory.inactive {
+                0 if cfg!(windows) => String::new(),
+                bytes => format!(", {} inactive", format::size(bytes)),
+            }
         ),
     );
     if snapshot.swap.total > 0 {
@@ -70,13 +70,14 @@ pub(super) fn memory(ctx: &Ctx, top: usize, all: bool, detail: bool, min: u64) -
     p.heading(&format!(
         "{} ({} group(s) — {})",
         if all {
-            "All processes"
+            "All processes".to_string()
         } else {
-            if cfg!(target_os = "linux") {
-                "Applications"
-            } else {
-                "Processes outside macOS"
-            }
+            by_os(
+                "Processes outside macOS",
+                "Applications",
+                "Processes outside Windows",
+            )
+            .to_string()
         },
         groups.len(),
         format::size(groups.iter().map(|group| group.bytes).sum::<u64>())
@@ -131,11 +132,7 @@ pub(super) fn memory(ctx: &Ctx, top: usize, all: bool, detail: bool, min: u64) -
         p.info(p.dim(&format!(
             "  {} {} component(s) hidden ({}) — see --all",
             snapshot.hidden_groups,
-            if cfg!(target_os = "linux") {
-                "system and session"
-            } else {
-                "macOS/Apple"
-            },
+            by_os("macOS/Apple", "system and session", "Windows"),
             format::size(snapshot.hidden_bytes)
         )));
     }
@@ -144,11 +141,11 @@ pub(super) fn memory(ctx: &Ctx, top: usize, all: bool, detail: bool, min: u64) -
     p.info(p.dim("  detox inspect <number|name>   detail the processes of one application"));
     p.info(p.dim("  detox kill <number|name>      stop every process of one application"));
     if shown.iter().any(|group| group.autostart) {
-        p.info(p.dim(if cfg!(target_os = "linux") {
-            "  \"starts at login\" = started by a systemd unit; detox agents disable <unit>"
-        } else {
-            "  \"starts at login\" = launched by a launchd agent; detox agents disable <label>"
-        }));
+        p.info(p.dim(by_os(
+            "  \"starts at login\" = launched by a launchd agent; detox agents disable <label>",
+            "  \"starts at login\" = started by a systemd unit; detox agents disable <unit>",
+            "  \"starts at login\" = launched with your session; detox agents disable <label>",
+        )));
     }
 
     ram::remember(shown);
@@ -239,11 +236,11 @@ pub(super) fn inspect(ctx: &Ctx, raw_query: &str, short: bool) -> bool {
     if group.system {
         p.field(
             "Origin",
-            if cfg!(target_os = "linux") {
-                "system or session component"
-            } else {
-                "macOS / Apple component"
-            },
+            by_os(
+                "macOS / Apple component",
+                "system or session component",
+                "part of Windows",
+            ),
         );
     }
 
@@ -387,7 +384,11 @@ pub(super) fn kill(ctx: &Ctx, query: &str, force: bool, allow_system: bool) -> b
         p.warn("this group holds the terminal running detox: the command will be cut short too.");
     }
     if force {
-        p.warn("SIGKILL: applications get no chance to save.");
+        p.warn(if cfg!(windows) {
+            "--force ends it at once: applications get no chance to save."
+        } else {
+            "SIGKILL: applications get no chance to save."
+        });
     }
 
     if !ctx.confirm(&format!(

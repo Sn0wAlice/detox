@@ -37,5 +37,5 @@ New here? [Install it](Installation.md), then run `detox` on its own: the
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
-| Home screen, `scan`, `storage` | yes | yes | yes, read-only |
-| Everything else | yes | [yes, a few differences](Linux.md) | [not yet](Windows.md) |
+| Home screen, `scan`, `storage` | yes | yes | yes |
+| Everything else | yes | [yes, a few differences](Linux.md) | [what has an equivalent](Windows.md) |

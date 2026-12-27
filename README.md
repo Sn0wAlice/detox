@@ -31,7 +31,7 @@ cargo install --git https://github.com/Sn0wAlice/detox
 |---|---|
 | macOS | everything |
 | Linux | everything that has a meaning there: [what differs](wiki/Linux.md) |
-| Windows | home screen, `scan` and `storage`, [read-only for now](wiki/Windows.md) |
+| Windows | everything that has an equivalent there: [what differs](wiki/Windows.md) |
 
 Version 1.1.2 and earlier are the old `detox-mac`. Coming from it? Read
 [this first](wiki/Installation.md#coming-from-detox-mac).

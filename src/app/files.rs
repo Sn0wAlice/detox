@@ -4,6 +4,7 @@ use super::*;
 
 // ── applications and large files ────────────────────────────────────────────
 
+#[cfg(not(windows))]
 pub(super) fn apps(ctx: &Ctx, top: usize, unused: Option<u64>) -> bool {
     let bundles = scan::application_bundles();
     let opened = match unused {
@@ -108,7 +109,11 @@ pub(super) fn apps(ctx: &Ctx, top: usize, unused: Option<u64>) -> bool {
 fn downloads_dir() -> PathBuf {
     #[cfg(target_os = "linux")]
     return crate::task::linux::user_dir("DOWNLOAD", "Downloads");
-    #[cfg(not(target_os = "linux"))]
+    // Windows lets it be moved anywhere.
+    #[cfg(windows)]
+    return crate::sys::win::known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
+        .unwrap_or_else(|| fsx::home_join("Downloads"));
+    #[cfg(target_os = "macos")]
     fsx::home_join("Downloads")
 }
 
@@ -128,10 +133,10 @@ pub(super) fn downloads(
         return false;
     }
 
-    let progress = std::sync::Mutex::new(p.spinner(if cfg!(target_os = "linux") {
-        "Reading dates"
-    } else {
+    let progress = std::sync::Mutex::new(p.spinner(if cfg!(target_os = "macos") {
         "Asking Spotlight"
+    } else {
+        "Reading dates"
     }));
     let mut found = scan::dormant(&root, older_than, !all_types, &|seen, path| {
         if let Ok(mut bar) = progress.lock() {

@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use super::cmd;
 #[cfg(windows)]
 use super::win;
@@ -27,7 +27,6 @@ pub struct Machine {
 /// decides when it starts compressing and swapping.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-#[cfg_attr(windows, allow(dead_code))]
 pub enum Pressure {
     Normal,
     Warn,
@@ -50,10 +49,16 @@ impl Pressure {
     pub fn label(self) -> &'static str {
         match self {
             Self::Normal => "normal",
-            Self::Warn if cfg!(target_os = "linux") => "high — programs wait for memory",
-            Self::Critical if cfg!(target_os = "linux") => "critical — everything is stalling",
-            Self::Warn => "warning — macOS is compressing and swapping",
-            Self::Critical => "critical — apps are being frozen",
+            Self::Warn => super::by_os(
+                "warning — macOS is compressing and swapping",
+                "high — programs wait for memory",
+                "warning — Windows says memory is low",
+            ),
+            Self::Critical => super::by_os(
+                "critical — apps are being frozen",
+                "critical — everything is stalling",
+                "critical — nothing left to promise to programs",
+            ),
             Self::Unknown => "unknown",
         }
     }
@@ -80,7 +85,7 @@ impl Battery {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 impl Battery {
     pub fn collect() -> Option<Self> {
         let out = cmd::run("ioreg", &["-rn", "AppleSmartBattery"]).ok()?;
@@ -181,7 +186,13 @@ pub struct Disk {
 }
 
 impl Machine {
+    #[cfg(windows)]
+    pub fn collect() -> Self {
+        win::vitals::machine()
+    }
+
     /// Gathers everything that is available.
+    #[cfg(not(windows))]
     pub fn collect() -> Self {
         let (os, build) = os_version();
         let (cpu, cores) = cpu();
@@ -224,7 +235,7 @@ fn uptime() -> String {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn host() -> String {
     cmd::run("scutil", &["--get", "ComputerName"])
         .map(|o| o.stdout)
@@ -232,7 +243,7 @@ fn host() -> String {
 }
 
 /// Processor name and number of cores.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn cpu() -> (String, u32) {
     let cores = cmd::sysctl("hw.ncpu").and_then(|v| v.parse().ok());
     let name = cmd::sysctl("machdep.cpu.brand_string").unwrap_or_default();
@@ -240,7 +251,7 @@ fn cpu() -> (String, u32) {
 }
 
 /// macOS name + version, and build number.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn os_version() -> (String, String) {
     let Ok(output) = cmd::run("sw_vers", &[] as &[&str]) else {
         return (String::new(), String::new());
@@ -263,7 +274,7 @@ fn os_version() -> (String, String) {
     (format!("{name} {version}").trim().to_string(), build)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn uptime_days() -> u64 {
     // `{ sec = 1794776939, usec = 255056 } Sun Nov 15 …`
     cmd::sysctl("kern.boottime")
@@ -280,7 +291,7 @@ fn uptime_days() -> u64 {
         .unwrap_or(0)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn uptime() -> String {
     let Ok(output) = cmd::run("uptime", &[] as &[&str]) else {
         return String::new();
@@ -368,6 +379,12 @@ pub fn free_space(mount: &str) -> Option<u64> {
     let home = super::fsx::home_join(mount.trim_start_matches('/'));
     #[cfg(target_os = "linux")]
     let mount = &home.to_string_lossy();
+    #[cfg(windows)]
+    let mount = &if mount == "/" {
+        win::system_drive()
+    } else {
+        mount.to_string()
+    };
     Disk::collect(mount).map(|disk| disk.free)
 }
 

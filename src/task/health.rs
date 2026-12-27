@@ -4,6 +4,7 @@
 //! that fixes it. `doctor` prints it, the watchdog turns the worst of it into
 //! notifications.
 
+use crate::sys::by_os;
 use serde::Serialize;
 
 use super::ram;
@@ -64,27 +65,28 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
     match machine.memory.pressure {
         Pressure::Critical => found.push(finding(
             Level::Bad,
-            if cfg!(target_os = "linux") {
-                "memory pressure is critical: apps stall, and may be killed"
-            } else {
-                "memory pressure is critical: apps are being frozen"
-            },
+            by_os(
+                "memory pressure is critical: apps are being frozen",
+                "memory pressure is critical: apps stall, and may be killed",
+                "memory pressure is critical: programs may fail to get any",
+            ),
             Some("detox ram --quit"),
         )),
         Pressure::Warn => found.push(finding(
             Level::Warn,
-            if cfg!(target_os = "linux") {
-                "memory pressure is high: programs wait for memory"
-            } else {
-                "memory pressure is high: macOS is compressing and swapping"
-            },
+            by_os(
+                "memory pressure is high: macOS is compressing and swapping",
+                "memory pressure is high: programs wait for memory",
+                "memory pressure is high: Windows is compressing and paging",
+            ),
             Some("detox ram --quit"),
         )),
         _ => {}
     }
 
     let swap = &machine.swap;
-    if swap.total > 0 && swap.used * 100 / swap.total >= 90 {
+    // A full page file grows on Windows: the pressure tells when it cannot.
+    if !cfg!(windows) && swap.total > 0 && swap.used * 100 / swap.total >= 90 {
         found.push(finding(
             Level::Warn,
             format!(
@@ -105,11 +107,11 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
                 machine.uptime_days,
                 format::size(swap.used)
             ),
-            Some(if cfg!(target_os = "linux") {
-                "sudo reboot"
-            } else {
-                "Apple menu › Restart"
-            }),
+            Some(by_os(
+                "Apple menu › Restart",
+                "sudo reboot",
+                "Start menu › Restart",
+            )),
         ));
     }
 
@@ -163,7 +165,11 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
     if !fsx::has_full_disk_access() {
         found.push(finding(
             Level::Info,
-            "no Full Disk Access: the trash and some caches cannot be measured",
+            if cfg!(windows) {
+                "not an administrator: the logs and updates of Windows cannot be measured"
+            } else {
+                "no Full Disk Access: the trash and some caches cannot be measured"
+            },
             Some("detox doctor --fix"),
         ));
     }
@@ -193,6 +199,9 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
 
 /// Opens the Full Disk Access pane of System Settings.
 pub fn open_full_disk_access() -> Result<(), String> {
+    if cfg!(windows) {
+        return Err(fsx::full_disk_access_hint().to_string());
+    }
     crate::sys::cmd::run(
         "open",
         &["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],

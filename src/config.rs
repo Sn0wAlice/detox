@@ -60,8 +60,25 @@ impl Config {
     /// Loads the configuration, falling back to the defaults.
     pub fn load() -> Self {
         let path = Self::path();
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Self::default();
+        #[cfg(windows)]
+        let text = match std::fs::read(&path) {
+            Ok(bytes) => decode(&bytes),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(_) => None,
+        };
+        #[cfg(not(windows))]
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(_) => return Self::default(),
+        };
+        let Some(text) = text else {
+            // It may hold exclusions: until it can be read, all is excluded.
+            return Self {
+                exclude: Excludes::new(vec!["*".to_string()]),
+                problems: vec!["cannot be read, save it as UTF-8: nothing will be removed".into()],
+                source: Some(path),
+                ..Self::default()
+            };
         };
         let mut config = Self::parse(&text);
         config.source = Some(path);
@@ -97,6 +114,22 @@ impl Config {
 
         config
     }
+}
+
+/// Notepad and PowerShell 5 open a file with a mark, and may write UTF-16.
+#[cfg(windows)]
+fn decode(bytes: &[u8]) -> Option<String> {
+    if let Some(units) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = units
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&two| u16::from_le_bytes(two))
+            .collect();
+        return String::from_utf16(&units).ok();
+    }
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    String::from_utf8(bytes.to_vec()).ok()
 }
 
 /// A parsed right-hand side.
@@ -198,10 +231,36 @@ impl Excludes {
             return false;
         }
 
+        // One spelling for both sides, then where the path really leads: a
+        // junction or a short name must not walk around a protection.
+        #[cfg(windows)]
+        {
+            [
+                Some(path.to_path_buf()),
+                std::path::absolute(path).ok(),
+                crate::sys::win::guard::resolve(path),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|path| self.names(Path::new(&slashes(&path.to_string_lossy()))))
+        }
+        #[cfg(not(windows))]
+        self.names(path)
+    }
+
+    fn names(&self, path: &Path) -> bool {
         let text = path.to_string_lossy().to_string();
-        let short = crate::format::tilde(path);
+        let tilde = |path: &Path| {
+            let short = crate::format::tilde(path);
+            #[cfg(windows)]
+            let short = slashes(&short);
+            short
+        };
+        let short = tilde(path);
 
         for pattern in &self.patterns {
+            #[cfg(windows)]
+            let pattern = &slashes(pattern);
             let expanded = expand_tilde(pattern);
             if matches_path(&expanded, &text) || matches_path(pattern, &short) {
                 return true;
@@ -210,7 +269,7 @@ impl Excludes {
             for ancestor in path.ancestors().skip(1) {
                 let ancestor_text = ancestor.to_string_lossy().to_string();
                 if matches_path(&expanded, &ancestor_text)
-                    || matches_path(pattern, &crate::format::tilde(ancestor))
+                    || matches_path(pattern, &tilde(ancestor))
                 {
                     return true;
                 }
@@ -221,8 +280,19 @@ impl Excludes {
     }
 }
 
+/// `\` and `/` name the same thing on Windows, and `\\?\` adds nothing.
+#[cfg(windows)]
+fn slashes(text: &str) -> String {
+    text.strip_prefix(r"\\?\")
+        .unwrap_or(text)
+        .replace('\\', "/")
+}
+
 fn expand_tilde(pattern: &str) -> String {
     match pattern.strip_prefix("~/") {
+        #[cfg(windows)]
+        Some(rest) => slashes(&format!("{}/{rest}", fsx::home().display())),
+        #[cfg(not(windows))]
         Some(rest) => format!("{}/{rest}", fsx::home().display()),
         None => pattern.to_string(),
     }
@@ -293,6 +363,24 @@ fn matches_segment(pattern: &str, text: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn a_file_written_by_powershell_keeps_its_exclusions() {
+        let text = "exclude = ['C:\\Zoé']";
+        let marked = [b"\xEF\xBB\xBF", text.as_bytes()].concat();
+        let wide: Vec<u8> = std::iter::once(0xFEFF)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for bytes in [text.as_bytes(), &marked, &wide] {
+            let config = Config::parse(&decode(bytes).unwrap());
+            assert!(config.exclude.blocks(Path::new(r"c:\zoé\film.mkv")));
+        }
+        // The old code pages of Windows cannot be told apart.
+        assert_eq!(decode(b"exclude = ['Zo\xE9']"), None);
+        assert!(Excludes::new(vec!["*".into()]).blocks(Path::new(r"C:\x")));
+    }
+
     #[test]
     fn segment_wildcards() {
         assert!(matches_segment("*.log", "system.log"));
@@ -348,6 +436,32 @@ mod tests {
         assert!(excludes.blocks(Path::new("/keep/deep/nested/file.txt")));
         // A sibling whose name merely starts the same is not swept in.
         assert!(!excludes.blocks(Path::new("/keeper/file.txt")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_exclusion_reads_both_slashes() {
+        let home = fsx::home();
+        let kept = home.join(r"Projects\keep\deep\file.txt");
+        for pattern in [
+            r"~\Projects\keep".to_string(),
+            "~/Projects/keep/**".to_string(),
+            r"~\projects\**\FILE.txt".to_string(),
+            format!(r"{}\Projects\keep\", home.display()),
+            format!(r"\\?\{}\Projects\*", home.display()),
+            // As a careful hand escapes it in the configuration file.
+            format!(r"{}\\Projects", home.display()).replace('\\', r"\\"),
+            "keep".to_string(),
+        ] {
+            let excludes = Excludes::new(vec![pattern.clone()]);
+            assert!(excludes.blocks(&kept), "{pattern}");
+            assert!(!excludes.blocks(&home.join(r"Pictures\x")), "{pattern}");
+        }
+        // However the path was typed: forward slashes, `..`, short names.
+        let excludes = Excludes::new(vec![r"C:\Program Files\**".to_string()]);
+        assert!(excludes.blocks(Path::new("C:/Program Files/x")));
+        assert!(excludes.blocks(Path::new(r"C:\Windows\..\Program Files\x")));
+        assert!(excludes.blocks(Path::new(r"C:\PROGRA~1\Common Files")));
     }
 
     #[test]

@@ -1,15 +1,15 @@
 //! `agents`.
 
 use super::*;
+use crate::sys::by_os;
 
 // ── agents ──────────────────────────────────────────────────────────────────
 
 fn state(agent: &Agent) -> &'static str {
-    match agent.loaded {
-        true if cfg!(target_os = "linux") => "enabled",
-        false if cfg!(target_os = "linux") => "not enabled",
-        true => "loaded",
-        false => "not loaded",
+    if agent.loaded {
+        by_os("loaded", "enabled", "on")
+    } else {
+        by_os("not loaded", "not enabled", "off")
     }
 }
 
@@ -45,7 +45,7 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
         p.heading(scope.label());
         for agent in group {
             let origin = if agent.apple {
-                agents::VENDOR
+                crate::sys::OWN
             } else {
                 "third-party"
             };
@@ -58,7 +58,12 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
         }
     }
 
-    let logins = login::list();
+    // On Windows they are the very entries listed above.
+    let logins = if cfg!(windows) {
+        Vec::new()
+    } else {
+        login::list()
+    };
     if !logins.is_empty() {
         p.heading("Login items (open with your session)");
         for item in &logins {
@@ -70,24 +75,25 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
     p.info("");
     // Apple's own live under /System, which is not read: saying "0 Apple"
     // would suggest there are none.
-    p.info(if apple > 0 {
+    p.info(if cfg!(windows) {
+        format!("  {third_party} third-party, {apple} of Windows itself")
+    } else if apple > 0 {
         format!(
             "  {third_party} third-party agent(s), {apple} {}",
-            agents::VENDOR
+            crate::sys::OWN
         )
     } else if cfg!(target_os = "linux") {
         format!("  {third_party} third-party agent(s)")
     } else {
         format!("  {third_party} third-party agent(s) — Apple's own, under /System, are not listed")
     });
+    if cfg!(windows) {
+        p.info(p.dim("  Store apps and scheduled tasks can start too: Settings › Apps › Startup, taskschd.msc"));
+    }
     if !third_party_only && apple > 0 {
         p.info(p.dim(&format!(
             "  detox agents list --third-party   hide {}",
-            if cfg!(target_os = "linux") {
-                "those of packages"
-            } else {
-                "Apple's own"
-            }
+            by_os("Apple's own", "those of packages", "those of Windows")
         )));
     }
     if third_party > 0 {
@@ -103,11 +109,11 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
 pub(super) fn login_items(ctx: &Ctx, names: &[String]) -> bool {
     let mut items = login::list();
     if items.is_empty() {
-        ctx.printer.skipped(if cfg!(target_os = "linux") {
-            "No application is set to open with the session."
-        } else {
-            "No login items (or System Events could not be asked)."
-        });
+        ctx.printer.skipped(by_os(
+            "No login items (or System Events could not be asked).",
+            "No application is set to open with the session.",
+            "No third-party program opens with your session.",
+        ));
         return true;
     }
     if names.is_empty() {
@@ -204,7 +210,10 @@ pub(super) fn act_on_agents(ctx: &Ctx, action: Action, selection: Selection) -> 
         ctx.printer.warn(if cfg!(target_os = "linux") {
             format!("{apple_count} unit(s) of packages skipped: systemctl is the one to ask.")
         } else {
-            format!("{apple_count} Apple agent(s) skipped: detox never touches system components.")
+            format!(
+                "{apple_count} {} agent(s) skipped: detox never touches system components.",
+                crate::sys::MAKER
+            )
         });
     }
 

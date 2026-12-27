@@ -11,13 +11,17 @@
 //! an identifier related to an installed one — a helper, a framework, an
 //! extension — is treated as installed.
 
-#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+// `uninstall` runs on what each program declares on Windows, and on what the
+// package managers list on Linux.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+#[cfg(windows)]
+pub use super::windows::leftovers::{find, installed};
 use crate::format;
 use crate::sys::{
     cmd,
@@ -92,6 +96,7 @@ pub struct Leftover {
 /// Both `/Applications/Foo.app` and the nested `/Applications/Utilities/Foo.app`
 /// or `/Applications/Setapp/Foo.app` count, which is what keeps Setapp and the
 /// Apple utilities from looking uninstalled.
+#[cfg(not(windows))]
 pub fn installed(progress: &mut impl FnMut(&str)) -> Vec<String> {
     #[cfg(target_os = "linux")]
     return super::linux_apps::known()
@@ -349,7 +354,7 @@ pub fn find(_: &[String], progress: &mut impl FnMut(&str)) -> Vec<Leftover> {
     super::linux_apps::leftovers(progress)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub fn find(installed_ids: &[String], progress: &mut impl FnMut(&str)) -> Vec<Leftover> {
     let mut grouped: BTreeMap<String, Vec<Item>> = BTreeMap::new();
     let mut sizer = fsx::Sizer::new();

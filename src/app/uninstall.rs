@@ -5,6 +5,7 @@ use super::*;
 // ── uninstalling ────────────────────────────────────────────────────────────
 
 /// The application bundle a name refers to, or why it cannot be decided.
+#[cfg(not(windows))]
 pub(super) fn find_bundle(query: &str) -> Result<PathBuf, String> {
     let bundles = scan::application_bundles();
     let name_of = |path: &PathBuf| scan::app_name(path);
@@ -37,6 +38,7 @@ pub(super) fn find_bundle(query: &str) -> Result<PathBuf, String> {
     }
 }
 
+#[cfg(not(windows))]
 pub(super) fn uninstall(ctx: &Ctx, query: &str) -> bool {
     let p = &ctx.printer;
 
@@ -246,14 +248,25 @@ pub(super) fn schedule(
             None => {
                 p.item(p.dim("nothing is scheduled"));
                 p.info("");
-                p.info(p.dim("  detox schedule weekly -t cache logs pkg-cache"));
+                p.info(p.dim(&format!(
+                    "  detox schedule weekly -t {}",
+                    if cfg!(windows) {
+                        "temp crash-dumps"
+                    } else {
+                        "cache logs pkg-cache"
+                    }
+                )));
             }
         }
         return true;
     };
 
     let chosen = if targets.is_empty() {
-        vec![Target::Cache, Target::Logs]
+        #[cfg(windows)]
+        let usual = vec![Target::Temp, Target::CrashDumps];
+        #[cfg(not(windows))]
+        let usual = vec![Target::Cache, Target::Logs];
+        usual
     } else {
         TargetArg::expand(targets)
     };
@@ -285,7 +298,7 @@ pub(super) fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) ->
         p.error(if cfg!(target_os = "linux") {
             "neither Flatpak nor Snap lists an application here: there is nothing to compare with, so nothing can be called a leftover"
         } else {
-            "not one application bundle could be read — refusing to guess what is an orphan"
+            "not one installed application could be read — refusing to guess what is an orphan"
         });
         return false;
     }
@@ -346,15 +359,23 @@ pub(super) fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) ->
             p.info(p.dim(&format!("  … and {} more", leftovers.len() - shown.len())));
         }
         p.info("");
-        if cfg!(target_os = "linux") {
-            p.info(p.dim("  Flatpak and Snap data only: what a distribution package leaves in"));
-            p.info(p.dim("  ~/.config says nothing sure about where it came from."));
+        let [first, second] = if cfg!(target_os = "linux") {
+            [
+                "  Flatpak and Snap data only: what a distribution package leaves in",
+                "  ~/.config says nothing sure about where it came from.",
+            ]
         } else {
-            p.info(
-                p.dim("  Only directories named after a bundle identifier are matched, so this"),
-            );
-            p.info(p.dim("  list is short of what is really there — and never guesses."));
-        }
+            [
+                if cfg!(windows) {
+                    "  Only the data of Store applications says whom it belongs to, so this"
+                } else {
+                    "  Only directories named after a bundle identifier are matched, so this"
+                },
+                "  list is short of what is really there — and never guesses.",
+            ]
+        };
+        p.info(p.dim(first));
+        p.info(p.dim(second));
         p.info(p.dim(&format!(
             "  detox orphans --clean{}   removes them",
             only.iter().map(|id| format!(" {id}")).collect::<String>()
