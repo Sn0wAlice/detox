@@ -37,6 +37,8 @@ use crate::tui::{self, Screen};
 const INK: u8 = 16;
 const PAPER: u8 = 255;
 /// Categories whose content is safe to clear, with the `clean` target for it.
+/// One per category.
+const COLORS: [u8; 11] = [75, 141, 80, 114, 211, 215, 222, 180, 168, 103, 203];
 const SAFE: [(&str, &str); 2] = [("Caches", "cache"), ("Trash", "trash")];
 
 struct Item {
@@ -174,7 +176,7 @@ pub fn storage(ctx: &Ctx) -> bool {
         .map(|(i, c)| Cat {
             name: c.name,
             roots: c.roots,
-            color: PALETTE[i % PALETTE.len()],
+            color: COLORS[i % COLORS.len()],
             items: None,
             total: None,
             shown: 0.0,
@@ -185,13 +187,14 @@ pub fn storage(ctx: &Ctx) -> bool {
     // One category at a time: `measure_each` already keeps every core busy.
     let stop = Arc::new(AtomicBool::new(false));
     let jobs: Vec<Vec<PathBuf>> = cats.iter().map(|c| c.roots.clone()).collect();
+    let claimed = storage::claimed();
     let (scan, halt) = (tx.clone(), Arc::clone(&stop));
     std::thread::spawn(move || {
         for (cat, roots) in jobs.iter().enumerate() {
             if halt.load(Ordering::Relaxed) {
                 return;
             }
-            explore(&scan, cat, None, roots);
+            explore(&scan, cat, None, roots, &claimed);
         }
         let _ = scan.send(Msg::Done);
     });
@@ -233,8 +236,14 @@ pub fn storage(ctx: &Ctx) -> bool {
 
 /// Lists some folders, sends the listing, then measures each entry and sends
 /// its size: the names show up at once, each figure as soon as it is known.
-fn explore(tx: &Sender<Msg>, cat: usize, parent: Option<PathBuf>, roots: &[PathBuf]) {
-    let (kids, denied) = storage::children(roots);
+fn explore(
+    tx: &Sender<Msg>,
+    cat: usize,
+    parent: Option<PathBuf>,
+    roots: &[PathBuf],
+    claimed: &[PathBuf],
+) {
+    let (kids, denied) = storage::children(roots, claimed);
     let paths: Vec<PathBuf> = kids.iter().map(|k| k.path.clone()).collect();
     let items = kids
         .into_iter()
@@ -792,7 +801,7 @@ impl App<'_> {
         item.open = open.unwrap_or(!item.open);
         if first && item.open {
             let tx = self.tx.clone();
-            std::thread::spawn(move || explore(&tx, cat, Some(path.clone()), &[path]));
+            std::thread::spawn(move || explore(&tx, cat, Some(path.clone()), &[path], &[]));
         }
     }
 
@@ -934,6 +943,13 @@ impl App<'_> {
         } else {
             outermost(&self.marked)
         };
+        // All or nothing: half of a selection is not what was asked.
+        for (_, path) in &targets {
+            if let Some(why) = storage::keep(path) {
+                self.status = Some(format!("{} stays: {why}.", format::tilde(path)));
+                return;
+            }
+        }
         self.confirm = Some(targets);
     }
 
@@ -1237,7 +1253,7 @@ impl App<'_> {
             lines.push(Line::from(vec![
                 Span::raw("  "),
                 Span::styled("■ ", self.fg(FAINT + 2)),
-                Span::styled(format!("{:<16}", "System & other"), self.fg(GREY)),
+                Span::styled(format!("{:<16}", "System & hidden"), self.fg(GREY)),
                 Span::styled(
                     format!("{:>10}", format!("{ceiling}{}", format::size(other))),
                     self.fg(GREY),

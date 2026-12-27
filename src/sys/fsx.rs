@@ -310,6 +310,11 @@ pub fn measure_each_with(
                     let mut found = 0;
                     for entry in entries {
                         if entry.kind == bulk::Kind::Dir {
+                            // Listing a folder left in the cloud downloads it.
+                            if entry.flags & SF_DATALESS != 0 {
+                                worker.evicted += 1;
+                                continue;
+                            }
                             extra.push((dir.join(&entry.name), root));
                         } else {
                             found += worker.count_entry(&entry);

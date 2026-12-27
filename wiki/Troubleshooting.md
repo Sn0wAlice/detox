@@ -12,10 +12,10 @@ The files are in the trash. `detox clean trash` empties it, for good.
 If the gap remains, the files may have been APFS clones that shared their
 blocks: see [How sizes are measured](How-sizes-are-measured.md).
 
-### "System & other" is huge
+### "System & hidden" is huge
 
-It is everything no category claims, not only the system. See
-[Disk space](Disk-space.md#what-is-system--other).
+It is macOS plus what your terminal cannot read. Give it Full Disk Access, then
+look again. See [Disk space](Disk-space.md#what-is-system--hidden).
 
 ### I removed something I needed
 

@@ -392,7 +392,7 @@ fn package_caches() -> Vec<PathBuf> {
 /// Tens of gigabytes that nothing else on the machine accounts for — and real
 /// data, so this target is never part of `all`.
 #[cfg(not(windows))]
-fn virtual_machines() -> Vec<PathBuf> {
+pub fn virtual_machines() -> Vec<PathBuf> {
     [
         ".colima",
         ".lima",

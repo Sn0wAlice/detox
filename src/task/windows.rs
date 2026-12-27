@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::Shell::{
 use super::clean::Target;
 use super::storage::Category;
 use crate::sys::fsx;
-use crate::sys::win::{folder, known_folder};
+use crate::sys::win::{folder, known_folder, system_drive};
 
 /// Paths under a folder named by an environment variable.
 fn under(variable: &str, paths: &[&str]) -> Vec<PathBuf> {
@@ -170,7 +170,7 @@ fn firefox() -> Vec<PathBuf> {
         .collect()
 }
 
-/// The folders of `detox storage`. They never overlap.
+/// The folders of `detox storage`. One may hold another: see `children`.
 pub fn categories() -> Vec<Category> {
     let known = |ids: &[_]| ids.iter().filter_map(known_folder).collect::<Vec<_>>();
     let mut apps: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"]
@@ -188,16 +188,8 @@ pub fn categories() -> Vec<Category> {
         &["Docker", "npm-cache", "pnpm", "Yarn", "pip", "NuGet"],
     ));
     let mut data: Vec<PathBuf> = folder("APPDATA").into_iter().collect();
-    data.extend(under(
-        "LOCALAPPDATA",
-        &[
-            "Packages",
-            "Microsoft",
-            "Google",
-            "BraveSoftware",
-            "Mozilla",
-        ],
-    ));
+    data.extend(folder("LOCALAPPDATA"));
+    data.extend(folder("ProgramData"));
 
     [
         ("Apps", apps),
@@ -212,6 +204,8 @@ pub fn categories() -> Vec<Category> {
         ("Music", known(&[FOLDERID_Music])),
         ("App data", data),
         ("Temporary files", under("LOCALAPPDATA", &["Temp"])),
+        ("Home folder", vec![fsx::home()]),
+        ("Rest of the disk", vec![system_drive().into()]),
     ]
     .into_iter()
     .map(|(name, roots)| Category { name, roots })

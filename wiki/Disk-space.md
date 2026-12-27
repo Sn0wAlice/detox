@@ -20,18 +20,38 @@ the space.
 | `^D` | move what is marked to the trash (macOS) |
 | `esc` | clear the filter, unmark, then quit |
 
-### What is "System & other"?
+Sizes appear as they are measured. Until a category is complete, its figure is a
+minimum: `≥27.51 GB`.
 
-**Everything no category claims.** It is not only macOS. It holds the system
-itself, swap, and also a lot that is yours: `~/.cache`, `Application Support`,
-virtual machines, `/private/tmp`, Homebrew.
+### The categories on macOS
 
-It is a subtraction (used space minus the categories), so it cannot be opened.
-To see what is in there:
+| Category | What it holds |
+|---|---|
+| Apps | `/Applications`, `~/Applications` |
+| Developer | Homebrew, `~/.cache`, cargo, npm, gradle, Xcode data… |
+| Containers & VMs | Docker, OrbStack, Apple's `container`, UTM, Colima, Lima, Parallels… |
+| Documents | Documents, Desktop, Downloads, iCloud Drive and other cloud folders |
+| Media | Pictures, Movies, Music |
+| App data | Application Support, sandboxed apps, Mail, Messages |
+| Caches | `~/Library/Caches` |
+| Temporary | `/private/tmp`, `/private/var/folders` |
+| Home folder | everything else in your home |
+| System | `/Library`, `/private`, `/opt`, swap, Siri and dictation files… |
+| Trash | `~/.Trash` |
 
-```bash
-du -xhd 1 ~/.cache ~/Library/Application\ Support 2>/dev/null | sort -rh | head -20
-```
+Each file is in one category only, the most precise.
+
+### What is "System & hidden"?
+
+What is left once the categories are taken off the used space: macOS itself, and
+the folders your terminal is not allowed to read. It cannot be opened.
+[Full Disk Access](Installation.md#full-disk-access-macos) makes it smaller.
+
+### What can go to the trash
+
+Your own files, applications and `/private/tmp`. `^D` refuses system files, the
+folders directly in `~/Library`, and those that hold your keys (`~/.ssh`,
+`~/.gnupg`, the keychains).
 
 ## Large files
 
