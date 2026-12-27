@@ -514,7 +514,7 @@ pub enum AgentCommand {
         selection: Selection,
     },
 
-    /// Permanently remove third-party agents.
+    /// Remove third-party agents (their definition goes to the trash).
     Remove {
         #[command(flatten)]
         selection: Selection,

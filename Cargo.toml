@@ -3,12 +3,12 @@ name = "detox"
 version = "1.1.2"
 edition = "2024"
 rust-version = "1.85"
-description = "macOS maintenance from the command line: cleanup, diagnostics and startup agents."
+description = "See what fills your machine, clean it, and take it back: disk, memory and startup agents from the terminal."
 authors = ["Sn0wAlice"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/Sn0wAlice/detox"
 readme = "README.md"
-keywords = ["macos", "cleaner", "maintenance", "cli"]
+keywords = ["cleaner", "disk-usage", "maintenance", "macos", "tui"]
 categories = ["command-line-utilities"]
 
 [[bin]]
