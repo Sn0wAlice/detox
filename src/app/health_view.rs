@@ -51,6 +51,14 @@ pub(super) fn doctor(ctx: &Ctx, fix: bool) -> bool {
     true
 }
 
+/// Only said when it is known: Windows keeps that figure to itself.
+pub(super) fn compressed(memory: &machine::Memory) -> String {
+    match memory.compressed {
+        0 if cfg!(windows) => String::new(),
+        bytes => format!(", {} compressed", format::size(bytes)),
+    }
+}
+
 /// The vital signs, shared by `doctor` and `info`.
 pub(super) fn render_vitals(p: &Printer, machine: &Machine) {
     p.heading("Vitals");
@@ -58,11 +66,11 @@ pub(super) fn render_vitals(p: &Printer, machine: &Machine) {
     p.field(
         "Memory",
         format!(
-            "pressure {} — {} used of {}, {} compressed",
+            "pressure {} — {} used of {}{}",
             memory.pressure.label(),
             format::size(memory.used),
             format::size(memory.total),
-            format::size(memory.compressed)
+            compressed(memory)
         ),
     );
     if machine.swap.total > 0 {
@@ -111,7 +119,13 @@ pub(super) fn quit_apps(ctx: &Ctx) -> bool {
         .filter(|g| !g.processes.iter().any(|p| ancestors.contains(&p.pid)))
         // Root daemons and network extensions are not apps one "quits".
         .filter(|g| {
-            let me = std::env::var("USER").unwrap_or_default();
+            let me =
+                std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
+            if cfg!(windows) {
+                // Many bring a service of the system along: `quit` leaves it.
+                return g.processes.iter().any(|p| p.user == me)
+                    && !g.processes.iter().any(|p| p.pid == std::process::id());
+            }
             g.processes.iter().all(|p| p.user == me)
         })
         .collect();

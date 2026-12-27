@@ -202,6 +202,8 @@ pub fn undo(run: &Run, dry_run: bool) -> Restored {
 
         match std::fs::rename(&entry.to, &entry.from) {
             Ok(()) => {
+                #[cfg(windows)]
+                crate::sys::win::recycle::forget(&entry.to);
                 result.restored += 1;
                 result.bytes += entry.bytes;
             }

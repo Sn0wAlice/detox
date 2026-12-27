@@ -15,13 +15,21 @@ pub(super) fn sys(ctx: &Ctx, command: SysCommand) -> bool {
         SysCommand::ExcludeBuilds => "Exclude every project build directory from Time Machine?",
         SysCommand::Updates => "",
     };
+    // On Windows the others only say why they do not apply.
+    let needs_confirmation =
+        needs_confirmation && (!cfg!(windows) || matches!(command, SysCommand::Dns));
 
     // Asking for sudo here beats telling the user to retype the command.
     let needs_root = matches!(
         command,
         SysCommand::Dns | SysCommand::Spotlight | SysCommand::Memory
     );
-    if needs_root && !crate::sys::cmd::is_root() && !ctx.dry_run && ctx.interactive() {
+    if !cfg!(windows)
+        && needs_root
+        && !crate::sys::cmd::is_root()
+        && !ctx.dry_run
+        && ctx.interactive()
+    {
         if !ctx.confirm(&format!(
             "{} This needs admin rights — run it with sudo?",
             question

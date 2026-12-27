@@ -4,6 +4,15 @@ use super::*;
 
 // ── agents ──────────────────────────────────────────────────────────────────
 
+fn state(agent: &Agent) -> &'static str {
+    match (agent.loaded, cfg!(windows)) {
+        (true, false) => "loaded",
+        (false, false) => "not loaded",
+        (true, true) => "on",
+        (false, true) => "off",
+    }
+}
+
 pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope>) -> bool {
     let all = agents::collect();
     let selected: Vec<&Agent> = all
@@ -28,8 +37,12 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
         }
         p.heading(scope.label());
         for agent in group {
-            let origin = if agent.apple { "Apple" } else { "third-party" };
-            let state = if agent.loaded { "loaded" } else { "not loaded" };
+            let origin = if agent.apple {
+                crate::sys::OWN
+            } else {
+                "third-party"
+            };
+            let state = state(agent);
             p.info(format!(
                 "  {:<52} {}",
                 agent.label,
@@ -38,7 +51,12 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
         }
     }
 
-    let logins = login::list();
+    // On Windows they are the very entries listed above.
+    let logins = if cfg!(windows) {
+        Vec::new()
+    } else {
+        login::list()
+    };
     if !logins.is_empty() {
         p.heading("Login items (open with your session)");
         for item in &logins {
@@ -50,13 +68,22 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
     p.info("");
     // Apple's own live under /System, which is not read: saying "0 Apple"
     // would suggest there are none.
-    p.info(if apple > 0 {
+    p.info(if cfg!(windows) {
+        format!("  {third_party} third-party, {apple} of Windows itself")
+    } else if apple > 0 {
         format!("  {third_party} third-party agent(s), {apple} Apple")
     } else {
         format!("  {third_party} third-party agent(s) — Apple's own, under /System, are not listed")
     });
+    if cfg!(windows) {
+        p.info(p.dim("  Store apps and scheduled tasks can start too: Settings › Apps › Startup, taskschd.msc"));
+    }
     if !third_party_only && apple > 0 {
-        p.info(p.dim("  detox agents list --third-party   hide Apple's own"));
+        p.info(p.dim(if cfg!(windows) {
+            "  detox agents list --third-party   hide those of Windows"
+        } else {
+            "  detox agents list --third-party   hide Apple's own"
+        }));
     }
     if third_party > 0 {
         p.info(p.dim("  detox agents disable <LABEL>      stops one from starting (undo: enable)"));
@@ -71,8 +98,11 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
 pub(super) fn login_items(ctx: &Ctx, names: &[String]) -> bool {
     let mut items = login::list();
     if items.is_empty() {
-        ctx.printer
-            .skipped("No login items (or System Events could not be asked).");
+        ctx.printer.skipped(if cfg!(windows) {
+            "No third-party program opens with your session."
+        } else {
+            "No login items (or System Events could not be asked)."
+        });
         return true;
     }
     if names.is_empty() {
@@ -134,7 +164,7 @@ pub(super) fn act_on_agents(ctx: &Ctx, action: Action, selection: Selection) -> 
             Action::Remove => "Agents to remove for good",
         };
         if !pick(ctx, title, &mut picked, false, |agent| {
-            let state = if agent.loaded { "loaded" } else { "not loaded" };
+            let state = state(agent);
             Row::new(
                 &agent.label,
                 format!("{:?} · {state}", agent.scope).to_lowercase(),
@@ -167,7 +197,8 @@ pub(super) fn act_on_agents(ctx: &Ctx, action: Action, selection: Selection) -> 
     let apple_count = selected.iter().filter(|agent| agent.apple).count();
     if apple_count > 0 {
         ctx.printer.warn(format!(
-            "{apple_count} Apple agent(s) skipped: detox never touches system components."
+            "{apple_count} {} agent(s) skipped: detox never touches system components.",
+            crate::sys::MAKER
         ));
     }
 

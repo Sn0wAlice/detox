@@ -46,8 +46,9 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
             found.push(finding(
                 Level::Bad,
                 format!(
-                    "only {} free on disk: macOS slows down and updates fail",
-                    format::size(disk.free)
+                    "only {} free on disk: {} slows down and updates fail",
+                    format::size(disk.free),
+                    crate::sys::OS
                 ),
                 Some("detox clean"),
             ));
@@ -63,19 +64,28 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
     match machine.memory.pressure {
         Pressure::Critical => found.push(finding(
             Level::Bad,
-            "memory pressure is critical: apps are being frozen",
+            if cfg!(windows) {
+                "memory pressure is critical: programs may fail to get any"
+            } else {
+                "memory pressure is critical: apps are being frozen"
+            },
             Some("detox ram --quit"),
         )),
         Pressure::Warn => found.push(finding(
             Level::Warn,
-            "memory pressure is high: macOS is compressing and swapping",
+            if cfg!(windows) {
+                "memory pressure is high: Windows is compressing and paging"
+            } else {
+                "memory pressure is high: macOS is compressing and swapping"
+            },
             Some("detox ram --quit"),
         )),
         _ => {}
     }
 
     let swap = &machine.swap;
-    if swap.total > 0 && swap.used * 100 / swap.total >= 90 {
+    // A full page file grows on Windows: the pressure tells when it cannot.
+    if !cfg!(windows) && swap.total > 0 && swap.used * 100 / swap.total >= 90 {
         found.push(finding(
             Level::Warn,
             format!(
@@ -96,7 +106,11 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
                 machine.uptime_days,
                 format::size(swap.used)
             ),
-            Some("Apple menu › Restart"),
+            Some(if cfg!(windows) {
+                "Start menu › Restart"
+            } else {
+                "Apple menu › Restart"
+            }),
         ));
     }
 
@@ -150,7 +164,11 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
     if !fsx::has_full_disk_access() {
         found.push(finding(
             Level::Info,
-            "no Full Disk Access: the trash and some caches cannot be measured",
+            if cfg!(windows) {
+                "not an administrator: the logs and updates of Windows cannot be measured"
+            } else {
+                "no Full Disk Access: the trash and some caches cannot be measured"
+            },
             Some("detox doctor --fix"),
         ));
     }
@@ -174,6 +192,9 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
 
 /// Opens the Full Disk Access pane of System Settings.
 pub fn open_full_disk_access() -> Result<(), String> {
+    if cfg!(windows) {
+        return Err(fsx::full_disk_access_hint().to_string());
+    }
     crate::sys::cmd::run(
         "open",
         &["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],

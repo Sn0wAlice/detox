@@ -39,7 +39,10 @@ const PAPER: u8 = 255;
 /// Categories whose content is safe to clear, with the `clean` target for it.
 /// One per category.
 const COLORS: [u8; 11] = [75, 141, 80, 114, 211, 215, 222, 180, 168, 103, 203];
+#[cfg(not(windows))]
 const SAFE: [(&str, &str); 2] = [("Caches", "cache"), ("Trash", "trash")];
+#[cfg(windows)]
+const SAFE: [(&str, &str); 1] = [("Temporary files", "temp")];
 
 struct Item {
     path: PathBuf,
@@ -922,10 +925,6 @@ impl App<'_> {
     }
 
     fn ask(&mut self) {
-        if cfg!(windows) {
-            self.status = Some("Nothing can be removed on Windows for now.".to_string());
-            return;
-        }
         if self.ctx.disposal() == Disposal::Purge {
             // A permanent delete deserves the typed confirmation of `clean`.
             self.status = Some(
@@ -980,6 +979,7 @@ impl App<'_> {
         } else if removal.removed > 0 {
             let journal = match journal::record("storage", Disposal::Trash, &removal) {
                 Ok(_) => "detox undo puts it back",
+                Err(_) if cfg!(windows) => "not journaled, restore it from the Recycle Bin",
                 Err(_) => "not journaled, restore it from the Finder",
             };
             let trash = self.cats.iter().position(|c| c.name == "Trash");
@@ -1572,9 +1572,7 @@ impl App<'_> {
                 self.fg(self.cats[self.cat].color)
                     .add_modifier(Modifier::BOLD),
             )];
-            if !cfg!(windows) {
-                spans.extend(self.theme.keys(&[("^D", "trash them")]));
-            }
+            spans.extend(self.theme.keys(&[("^D", "trash them")]));
             spans.extend(self.theme.keys(&[
                 ("space", "toggle"),
                 ("^A", "all / none"),
@@ -1588,11 +1586,8 @@ impl App<'_> {
                 ("←→", "open"),
                 ("^T", "map / list"),
             ];
-            if cfg!(windows) {
-                keys.push(("^O", "Explorer"));
-            } else {
-                keys.extend([("^O", "Finder"), ("^D", "trash")]);
-            }
+            let browser = if cfg!(windows) { "Explorer" } else { "Finder" };
+            keys.extend([("^O", browser), ("^D", "trash")]);
             keys.push(("esc", "quit"));
             Line::from(self.theme.keys(&keys))
         };

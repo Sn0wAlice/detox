@@ -33,7 +33,7 @@ jobs:
         run: cargo build --release
 
   windows:
-    name: Windows (read-only port)
+    name: Windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +43,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # The parts that were ported. The other tests assume macOS paths and tools.
       - name: Test
-        run: >
-          cargo test --locked -- bulk:: win:: storage home_view:: clean:: cli::
+        run: cargo test --locked
 
       - name: Build release
         run: cargo build --release --locked
@@ -54,10 +52,34 @@ jobs:
       - name: Scan this machine
         run: ./target/release/detox.exe scan all
 
-      - name: Refuse to clean
+      - name: Read everything
         run: |
-          ./target/release/detox.exe clean temp --yes
-          if ($LASTEXITCODE -eq 0) { exit 1 } else { exit 0 }
+          foreach ($line in 'info', 'doctor', 'ram --all', 'apps', 'agents list', 'orphans', 'history', 'clean all -n -y', 'schedule weekly -n') {
+            ./target/release/detox.exe $line.Split(' ')
+            if ($LASTEXITCODE -ne 0) { throw "detox $line" }
+          }
+          exit 0
+
+      # To the Recycle Bin and back, then for good, past a junction.
+      - name: Remove and undo
+        run: |
+          $play = "$env:RUNNER_TEMP\play"
+          $built = "$play\project\node_modules"
+          New-Item -ItemType Directory -Force "$built\a", "$play\outside" | Out-Null
+          Set-Content "$play\project\package.json" '{}'
+          Set-Content "$built\a\index.js" 'built'
+          Set-Content "$play\outside\precious.txt" 'precious'
+          New-Item -ItemType Junction "$built\link" -Target "$play\outside" | Out-Null
+          $clean = 'files', 'clean', '--path', "$play\project", '--older-than', '0', '--yes'
+
+          ./target/release/detox.exe @clean
+          if (Test-Path $built) { throw 'not removed' }
+          ./target/release/detox.exe undo --yes
+          if (-not (Test-Path "$built\a\index.js")) { throw 'not put back' }
+          ./target/release/detox.exe @clean --purge
+          if (Test-Path $built) { throw 'not removed for good' }
+          if (-not (Test-Path "$play\outside\precious.txt")) { throw 'the junction was followed' }
+          exit 0
 
       - uses: actions/upload-artifact@v4
         with:

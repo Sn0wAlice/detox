@@ -5,6 +5,7 @@ use super::*;
 // ── uninstalling ────────────────────────────────────────────────────────────
 
 /// The application bundle a name refers to, or why it cannot be decided.
+#[cfg(not(windows))]
 pub(super) fn find_bundle(query: &str) -> Result<PathBuf, String> {
     let bundles = scan::application_bundles();
     let name_of = |path: &PathBuf| {
@@ -42,6 +43,7 @@ pub(super) fn find_bundle(query: &str) -> Result<PathBuf, String> {
     }
 }
 
+#[cfg(not(windows))]
 pub(super) fn uninstall(ctx: &Ctx, query: &str) -> bool {
     let p = &ctx.printer;
 
@@ -241,14 +243,25 @@ pub(super) fn schedule(
             None => {
                 p.item(p.dim("nothing is scheduled"));
                 p.info("");
-                p.info(p.dim("  detox schedule weekly -t cache logs pkg-cache"));
+                p.info(p.dim(&format!(
+                    "  detox schedule weekly -t {}",
+                    if cfg!(windows) {
+                        "temp crash-dumps"
+                    } else {
+                        "cache logs pkg-cache"
+                    }
+                )));
             }
         }
         return true;
     };
 
     let chosen = if targets.is_empty() {
-        vec![Target::Cache, Target::Logs]
+        #[cfg(windows)]
+        let usual = vec![Target::Temp, Target::CrashDumps];
+        #[cfg(not(windows))]
+        let usual = vec![Target::Cache, Target::Logs];
+        usual
     } else {
         TargetArg::expand(targets)
     };
@@ -277,7 +290,9 @@ pub(super) fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) ->
     progress.finish();
 
     if installed.is_empty() {
-        p.error("not one application bundle could be read — refusing to guess what is an orphan");
+        p.error(
+            "not one installed application could be read — refusing to guess what is an orphan",
+        );
         return false;
     }
 
@@ -337,7 +352,11 @@ pub(super) fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) ->
             p.info(p.dim(&format!("  … and {} more", leftovers.len() - shown.len())));
         }
         p.info("");
-        p.info(p.dim("  Only directories named after a bundle identifier are matched, so this"));
+        p.info(p.dim(if cfg!(windows) {
+            "  Only the data of Store applications says whom it belongs to, so this"
+        } else {
+            "  Only directories named after a bundle identifier are matched, so this"
+        }));
         p.info(p.dim("  list is short of what is really there — and never guesses."));
         p.info(p.dim(&format!(
             "  detox orphans --clean{}   removes them",

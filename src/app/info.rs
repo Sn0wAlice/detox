@@ -25,15 +25,18 @@ pub(super) fn info(ctx: &Ctx) -> bool {
     if !machine.host.is_empty() {
         p.field("Name", &machine.host);
     }
-    p.field("macOS", format!("{} ({})", machine.os, machine.build));
+    p.field(
+        crate::sys::OS,
+        format!("{} ({})", machine.os, machine.build),
+    );
     p.field("CPU", format!("{} — {} cores", machine.cpu, machine.cores));
     p.field(
         "Memory",
         format!(
-            "{} total — {} used, {} compressed",
+            "{} total — {} used{}",
             format::size(machine.memory.total),
             format::size(machine.memory.used),
-            format::size(machine.memory.compressed),
+            compressed(&machine.memory),
         ),
     );
     p.field("Pressure", machine.memory.pressure.label());
@@ -84,7 +87,7 @@ pub(super) fn info(ctx: &Ctx) -> bool {
     p.heading("Startup");
     p.field(
         "Agents",
-        format!("{third_party} third-party, {apple} Apple"),
+        format!("{third_party} third-party, {apple} {}", crate::sys::MAKER),
     );
     let logins = login::list();
     if !logins.is_empty() {

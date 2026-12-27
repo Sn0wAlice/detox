@@ -4,13 +4,27 @@
 //! app or a browser count as a single line.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::time::Duration;
 
 use serde::Serialize;
 
+#[cfg(not(windows))]
 use super::agents;
-use crate::sys::{cmd, machine, par};
+use crate::sys::machine;
+#[cfg(not(windows))]
+use crate::sys::{cmd, par};
+
+#[cfg(windows)]
+#[path = "windows/ram.rs"]
+mod windows;
+#[cfg(windows)]
+use windows::*;
+#[cfg(windows)]
+pub use windows::{bundle_of, is_system, kill, quit, stop};
 
 /// A live process.
 #[derive(Debug, Clone, Serialize)]
@@ -178,6 +192,7 @@ fn resolve_group(process: &Process, processes: &[Process], by_pid: &HashMap<u32,
 }
 
 /// Outermost `.app` bundle of the path, and its name.
+#[cfg(not(windows))]
 fn bundle_of(path: &str) -> Option<(String, PathBuf)> {
     let mut bundle = PathBuf::new();
     for component in Path::new(path).components() {
@@ -191,6 +206,7 @@ fn bundle_of(path: &str) -> Option<(String, PathBuf)> {
 }
 
 /// Locations belonging to macOS or to Apple.
+#[cfg(not(windows))]
 const SYSTEM_PREFIXES: &[&str] = &[
     "/System/",
     "/usr/",
@@ -202,6 +218,7 @@ const SYSTEM_PREFIXES: &[&str] = &[
 ];
 
 /// A process is "system" when it comes from macOS itself.
+#[cfg(not(windows))]
 fn is_system(path: &str) -> bool {
     !path.starts_with('/')
         || path.contains("/Cryptexes/")
@@ -211,6 +228,7 @@ fn is_system(path: &str) -> bool {
 }
 
 /// Lists processes with their memory footprint.
+#[cfg(not(windows))]
 fn running_processes() -> Vec<Process> {
     let (listing, footprints) = std::thread::scope(|scope| {
         let footprints = scope.spawn(footprints);
@@ -252,6 +270,7 @@ fn running_processes() -> Vec<Process> {
 }
 
 /// Splits `count` leading fields off a line and returns the rest untouched.
+#[cfg(not(windows))]
 fn split_fields(line: &str, count: usize) -> Option<(Vec<&str>, &str)> {
     let mut fields = Vec::with_capacity(count);
     let mut rest = line.trim_start();
@@ -266,6 +285,7 @@ fn split_fields(line: &str, count: usize) -> Option<(Vec<&str>, &str)> {
 }
 
 /// Memory footprint per PID, the figure Activity Monitor shows.
+#[cfg(not(windows))]
 fn footprints() -> HashMap<u32, u64> {
     let Ok(output) = cmd::run("top", &["-l", "1", "-n", "20000", "-stats", "pid,mem"]) else {
         return HashMap::new();
@@ -285,6 +305,7 @@ fn footprints() -> HashMap<u32, u64> {
 }
 
 /// Parses a size printed by `top`: `6257K`, `726M`, `1.2G`, `512B`.
+#[cfg(not(windows))]
 fn parse_top_size(input: &str) -> Option<u64> {
     let text = input.trim_end_matches(['+', '-']);
     let split = text.find(|c: char| !c.is_ascii_digit() && c != '.')?;
@@ -304,6 +325,7 @@ fn parse_top_size(input: &str) -> Option<u64> {
 }
 
 /// Percentage of free memory according to `memory_pressure`.
+#[cfg(not(windows))]
 fn free_percent() -> Option<u8> {
     let output = cmd::run("memory_pressure", &["-Q"]).ok()?;
     output
@@ -314,6 +336,7 @@ fn free_percent() -> Option<u8> {
 }
 
 /// Groups started automatically, with the label of the agent responsible.
+#[cfg(not(windows))]
 fn autostart_groups() -> HashMap<String, Vec<String>> {
     let mut groups: HashMap<String, Vec<String>> = HashMap::new();
 
@@ -344,6 +367,7 @@ fn autostart_groups() -> HashMap<String, Vec<String>> {
 /// Full command lines, per PID.
 ///
 /// Kept apart from the main listing: only `inspect` needs it.
+#[cfg(not(windows))]
 pub fn command_lines() -> HashMap<u32, String> {
     let Ok(output) = cmd::run("ps", &["-axwwo", "pid=,args="]) else {
         return HashMap::new();
@@ -387,6 +411,7 @@ pub fn tree(group: &Group) -> (Vec<&Process>, HashMap<u32, Vec<&Process>>) {
 }
 
 /// Executable started by an agent, read from its `.plist` file.
+#[cfg(not(windows))]
 fn agent_program(plist: &Path) -> Option<String> {
     let args = [
         std::ffi::OsStr::new("-convert"),
@@ -536,6 +561,7 @@ pub struct Killed {
 ///
 /// Root processes go first: the helpers of an Electron app then shut down on
 /// their own instead of showing a crash window.
+#[cfg(not(windows))]
 pub fn kill(group: &Group, force: bool, dry_run: bool) -> Killed {
     let signal = if force { "-KILL" } else { "-TERM" };
     let own = std::process::id();
@@ -590,6 +616,7 @@ pub fn kill(group: &Group, force: bool, dry_run: bool) -> Killed {
 
 /// Asks an application to quit, the way the Dock does: it can save first.
 /// Groups without a bundle, or that refuse, get SIGTERM.
+#[cfg(not(windows))]
 pub fn quit(group: &Group, dry_run: bool) -> Killed {
     let id = group.bundle.as_deref().and_then(super::orphans::bundle_id);
     if let (Some(id), false) = (&id, dry_run) {
@@ -687,7 +714,7 @@ pub fn dev_processes() -> Vec<DevProcess> {
             process.args = Some(args.to_string());
             Some(DevProcess {
                 what,
-                orphaned: process.ppid == 1,
+                orphaned: process.ppid <= 1,
                 daemon: *daemon,
                 process,
             })
@@ -698,6 +725,7 @@ pub fn dev_processes() -> Vec<DevProcess> {
 }
 
 /// Stops one process with SIGTERM.
+#[cfg(not(windows))]
 pub fn stop(pid: u32, dry_run: bool) -> Result<(), String> {
     if dry_run {
         return Ok(());
@@ -706,6 +734,7 @@ pub fn stop(pid: u32, dry_run: bool) -> Result<(), String> {
 }
 
 /// True when the process still exists.
+#[cfg(not(windows))]
 fn is_alive(pid: u32) -> bool {
     cmd::run("kill", &["-0", &pid.to_string()]).is_ok()
 }
@@ -733,6 +762,7 @@ pub fn own_ancestors(groups: &[Group]) -> HashSet<u32> {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
     #[test]
     fn finds_outermost_bundle() {
         let path = "/Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper";
@@ -741,11 +771,13 @@ mod tests {
         assert_eq!(bundle, PathBuf::from("/Applications/Claude.app"));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn plain_binaries_have_no_bundle() {
         assert!(bundle_of("/opt/homebrew/bin/node").is_none());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn recognises_system_paths() {
         assert!(is_system("/usr/libexec/logd"));
@@ -761,6 +793,7 @@ mod tests {
         assert!(!is_system("/opt/homebrew/bin/node"));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_process_that_cannot_be_placed_counts_as_the_systems() {
         // `ps` gives a bare `comm` for a kernel thread, and a path it cannot
@@ -772,6 +805,7 @@ mod tests {
         assert!(is_system("(idle)"));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_lookalike_prefix_is_not_a_system_path() {
         // The guard is a path prefix, so these must not be swept in with
@@ -786,6 +820,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn splits_paths_containing_spaces() {
         let line = "  79148 78801 654688 alice  /Applications/Claude.app/Contents/MacOS/Claude Helper (Renderer)";
@@ -832,6 +867,7 @@ mod tests {
         assert!(!matches_words("Discord", ""));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn parses_top_sizes() {
         assert_eq!(parse_top_size("6257K"), Some(6257 * 1024));

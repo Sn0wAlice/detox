@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Serialize;
 
 use crate::format;
-use crate::sys::{cmd, fsx};
+#[cfg(not(windows))]
+use crate::sys::cmd;
+use crate::sys::fsx;
 
 /// An item weighed on disk.
 #[derive(Debug, Clone, Serialize)]
@@ -46,6 +48,7 @@ pub enum Evidence {
 ///
 /// Sizing is the slow part, so it is left to the caller: it can report
 /// progress while walking this list.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn application_bundles() -> Vec<PathBuf> {
     let roots = [
         PathBuf::from("/Applications"),
@@ -70,6 +73,7 @@ pub fn application_bundles() -> Vec<PathBuf> {
 }
 
 /// Measures one application bundle.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn measure_application(path: &Path) -> Entry {
     Entry {
         name: path
@@ -131,6 +135,22 @@ pub fn large_files(
 ///
 /// One `mdls` for every path: each call costs about 60 ms of Spotlight
 /// start-up, which a list of applications paid once per entry.
+#[cfg(windows)]
+pub fn days_since_used(paths: &[PathBuf]) -> Vec<Option<u64>> {
+    // A program opened from there is read again, which its folder's own date
+    // never shows. An antivirus reads too: at worst a file looks used.
+    let used = |path: &PathBuf| {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        let latest = [meta.created(), meta.modified(), meta.accessed()]
+            .into_iter()
+            .flatten()
+            .max()?;
+        Some(latest.elapsed().map_or(0, |since| since.as_secs() / 86_400))
+    };
+    paths.iter().map(used).collect()
+}
+
+#[cfg(not(windows))]
 pub fn days_since_used(paths: &[PathBuf]) -> Vec<Option<u64>> {
     let now = format::epoch_now();
     let mut days = Vec::with_capacity(paths.len());
@@ -173,6 +193,7 @@ pub fn days_since_used(paths: &[PathBuf]) -> Vec<Option<u64>> {
 /// application installed last week cannot have been idle for a year.
 ///
 /// `launch` is what [`days_since_used`] said for it.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn application_last_use(bundle: &Path, launch: Option<u64>) -> (u64, Evidence) {
     resolve(
         launch,
@@ -185,6 +206,7 @@ pub fn application_last_use(bundle: &Path, launch: Option<u64>) -> (u64, Evidenc
 ///
 /// The later two are closures because reaching for them means walking the
 /// home library, which is wasted work when Spotlight already knew.
+#[cfg_attr(windows, allow(dead_code))]
 fn resolve(
     launch: Option<u64>,
     traces: impl FnOnce() -> Option<u64>,
@@ -203,6 +225,7 @@ fn resolve(
 ///
 /// The most recent of its support files wins: caches go stale, preferences do
 /// not, and either one being touched means the application ran.
+#[cfg_attr(windows, allow(dead_code))]
 fn days_since_traces(bundle: &Path) -> Option<u64> {
     let mut latest = 0;
 

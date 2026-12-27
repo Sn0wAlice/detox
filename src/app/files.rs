@@ -4,6 +4,7 @@ use super::*;
 
 // ── applications and large files ────────────────────────────────────────────
 
+#[cfg(not(windows))]
 pub(super) fn apps(ctx: &Ctx, top: usize, unused: Option<u64>) -> bool {
     let bundles = scan::application_bundles();
     let opened = match unused {
@@ -114,14 +115,24 @@ pub(super) fn downloads(
     top: usize,
 ) -> bool {
     let p = &ctx.printer;
-    let root = path.unwrap_or_else(|| fsx::home_join("Downloads"));
+    // Windows lets it be moved anywhere.
+    #[cfg(windows)]
+    let usual = crate::sys::win::known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
+        .unwrap_or_else(|| fsx::home_join("Downloads"));
+    #[cfg(not(windows))]
+    let usual = fsx::home_join("Downloads");
+    let root = path.unwrap_or_else(|| usual.clone());
 
     if !root.is_dir() {
         p.error(format!("{} is not a directory", root.display()));
         return false;
     }
 
-    let progress = std::sync::Mutex::new(p.spinner("Asking Spotlight"));
+    let progress = std::sync::Mutex::new(p.spinner(if cfg!(windows) {
+        "Reading dates"
+    } else {
+        "Asking Spotlight"
+    }));
     let mut found = scan::dormant(&root, older_than, !all_types, &|seen, path| {
         if let Ok(mut bar) = progress.lock() {
             bar.done_count(seen);
@@ -170,7 +181,7 @@ pub(super) fn downloads(
         if older_than != 180 {
             command.push_str(&format!(" -o {older_than}"));
         }
-        if root != fsx::home_join("Downloads") {
+        if root != usual {
             command.push_str(&format!(" -p '{}'", root.display()));
         }
         if all_types {

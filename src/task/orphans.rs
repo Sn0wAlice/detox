@@ -11,11 +11,16 @@
 //! an identifier related to an installed one — a helper, a framework, an
 //! extension — is treated as installed.
 
+// `uninstall` runs on what each program declares there: see `windows::apps`.
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+#[cfg(windows)]
+pub use super::windows::leftovers::{find, installed};
 use crate::format;
 use crate::sys::{
     cmd,
@@ -90,6 +95,7 @@ pub struct Leftover {
 /// Both `/Applications/Foo.app` and the nested `/Applications/Utilities/Foo.app`
 /// or `/Applications/Setapp/Foo.app` count, which is what keeps Setapp and the
 /// Apple utilities from looking uninstalled.
+#[cfg(not(windows))]
 pub fn installed(progress: &mut impl FnMut(&str)) -> Vec<String> {
     let mut roots: Vec<(PathBuf, usize)> = APP_ROOTS
         .iter()
@@ -322,6 +328,7 @@ fn vendor_of(id: &str) -> Option<&str> {
 }
 
 /// Finds everything left behind by applications that are gone.
+#[cfg(not(windows))]
 pub fn find(installed_ids: &[String], progress: &mut impl FnMut(&str)) -> Vec<Leftover> {
     let mut grouped: BTreeMap<String, Vec<Item>> = BTreeMap::new();
     let mut sizer = fsx::Sizer::new();

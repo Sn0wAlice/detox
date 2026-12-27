@@ -37,6 +37,8 @@ mod storage_view;
 mod sys;
 mod top_view;
 mod uninstall;
+#[cfg(windows)]
+mod windows_apps;
 use agents_view::*;
 use clean_view::*;
 use files::*;
@@ -50,6 +52,8 @@ use storage_view::*;
 use sys::*;
 use top_view::top;
 use uninstall::*;
+#[cfg(windows)]
+use windows_apps::{apps, uninstall};
 
 /// Runs the requested command. Returns `false` when something failed.
 pub fn run(cli: Cli) -> bool {
@@ -96,10 +100,6 @@ pub fn run(cli: Cli) -> bool {
 
 fn dispatch(ctx: &Ctx, command: Command) -> bool {
     let printer = ctx.printer;
-    if cfg!(windows) && !reads_on_windows(&command) {
-        printer.error("not on Windows yet: only `detox`, `detox scan` and `detox storage` are.");
-        return false;
-    }
     let mutating = changes_something(&command);
     let ok = match command {
         Command::Info => info(ctx),
@@ -294,15 +294,6 @@ fn choose_targets(ctx: &Ctx, preset: Vec<Target>) -> Option<Vec<Target>> {
             .zip(state)
             .filter_map(|(target, on)| on.then_some(*target))
             .collect(),
-    )
-}
-
-/// What was ported to Windows. A list of what is allowed, so that a new
-/// command stays out until somebody has looked at it there.
-fn reads_on_windows(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Scan { .. } | Command::Storage | Command::Completions { .. }
     )
 }
 

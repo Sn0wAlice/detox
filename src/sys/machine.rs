@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+#[cfg(not(windows))]
 use super::cmd;
 #[cfg(windows)]
 use super::win;
@@ -26,7 +27,6 @@ pub struct Machine {
 /// decides when it starts compressing and swapping.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-#[cfg_attr(windows, allow(dead_code))]
 pub enum Pressure {
     Normal,
     Warn,
@@ -49,8 +49,20 @@ impl Pressure {
     pub fn label(self) -> &'static str {
         match self {
             Self::Normal => "normal",
-            Self::Warn => "warning — macOS is compressing and swapping",
-            Self::Critical => "critical — apps are being frozen",
+            Self::Warn => {
+                if cfg!(windows) {
+                    "warning — Windows says memory is low"
+                } else {
+                    "warning — macOS is compressing and swapping"
+                }
+            }
+            Self::Critical => {
+                if cfg!(windows) {
+                    "critical — nothing left to promise to programs"
+                } else {
+                    "critical — apps are being frozen"
+                }
+            }
             Self::Unknown => "unknown",
         }
     }
@@ -67,6 +79,7 @@ pub struct Battery {
     pub plugged: bool,
 }
 
+#[cfg(not(windows))]
 impl Battery {
     pub fn collect() -> Option<Self> {
         let out = cmd::run("ioreg", &["-rn", "AppleSmartBattery"]).ok()?;
@@ -166,7 +179,13 @@ pub struct Disk {
 }
 
 impl Machine {
+    #[cfg(windows)]
+    pub fn collect() -> Self {
+        win::vitals::machine()
+    }
+
     /// Gathers everything that is available.
+    #[cfg(not(windows))]
     pub fn collect() -> Self {
         let (os, build) = os_version();
         Self {
@@ -190,6 +209,7 @@ impl Machine {
 }
 
 /// macOS name + version, and build number.
+#[cfg(not(windows))]
 fn os_version() -> (String, String) {
     let Ok(output) = cmd::run("sw_vers", &[] as &[&str]) else {
         return (String::new(), String::new());
@@ -212,6 +232,7 @@ fn os_version() -> (String, String) {
     (format!("{name} {version}").trim().to_string(), build)
 }
 
+#[cfg(not(windows))]
 fn uptime_days() -> u64 {
     // `{ sec = 1794776939, usec = 255056 } Sun Nov 15 …`
     cmd::sysctl("kern.boottime")
@@ -228,6 +249,7 @@ fn uptime_days() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(not(windows))]
 fn uptime() -> String {
     let Ok(output) = cmd::run("uptime", &[] as &[&str]) else {
         return String::new();
@@ -309,6 +331,12 @@ impl Memory {
 /// Read again after a cleanup, it is the only honest answer to "did that
 /// actually give me anything back?".
 pub fn free_space(mount: &str) -> Option<u64> {
+    #[cfg(windows)]
+    let mount = &if mount == "/" {
+        win::system_drive()
+    } else {
+        mount.to_string()
+    };
     Disk::collect(mount).map(|disk| disk.free)
 }
 

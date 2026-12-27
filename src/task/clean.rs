@@ -266,9 +266,17 @@ impl Target {
         }
     }
 
+    /// The age below which the target leaves things alone. Windows programs
+    /// park what they are working on in the temporary folder, an installer
+    /// waiting for a restart included.
+    fn age_floor(self, min_age_days: u64) -> u64 {
+        min_age_days.max(u64::from(self == Target::Temp))
+    }
+
     /// Whether the target needs Full Disk Access to be seen at all.
     pub fn needs_full_disk_access(self) -> bool {
         matches!(self, Target::ContainerCache | Target::IosBackups)
+            || cfg!(windows) && matches!(self, Target::Updates | Target::Logs)
     }
 
     /// Targets for which moving to the trash makes no sense: emptying the
@@ -548,6 +556,16 @@ impl Measure {
     }
 }
 
+/// Whether there is something to look at. On Windows a target can name a file,
+/// and a path it will not even say exists is refused, not missing.
+fn is_there(path: &Path) -> bool {
+    if cfg!(windows) {
+        path.try_exists().unwrap_or(true)
+    } else {
+        path.is_dir()
+    }
+}
+
 /// The entries a target would act on: everything in its directories, minus
 /// what is too recent to be considered idle.
 /// The entries of the target's directories, and how many of those could not
@@ -588,17 +606,7 @@ fn entries_of(dirs: &[&PathBuf], min_age_days: u64) -> (Vec<PathBuf>, usize) {
 pub fn measure(target: Target, min_age_days: u64) -> Measure {
     match target.strategy() {
         Strategy::Dirs(dirs) => {
-            // A path Windows will not even say exists is refused, not missing.
-            let existing: Vec<&PathBuf> = dirs
-                .iter()
-                .filter(|d| {
-                    if cfg!(windows) {
-                        d.try_exists().unwrap_or(true)
-                    } else {
-                        d.is_dir()
-                    }
-                })
-                .collect();
+            let existing: Vec<&PathBuf> = dirs.iter().filter(|d| is_there(d)).collect();
             if existing.is_empty() {
                 return Measure::unavailable(target, "directory not found");
             }
@@ -606,7 +614,7 @@ pub fn measure(target: Target, min_age_days: u64) -> Measure {
             // Every entry of the target measured in one pass: the threads share
             // one set of counted inodes, so a file hard-linked between two
             // package stores is counted once, not once per store.
-            let (entries, unlisted) = entries_of(&existing, min_age_days);
+            let (entries, unlisted) = entries_of(&existing, target.age_floor(min_age_days));
             let (each, sizer) = fsx::measure_each(&entries);
             let bytes = each.iter().sum();
             let items = entries.len();
@@ -621,10 +629,12 @@ pub fn measure(target: Target, min_age_days: u64) -> Measure {
             measure
         }
         #[cfg(windows)]
-        Strategy::RecycleBin => match crate::sys::win::recycle_bin() {
-            Ok((bytes, items)) => Measure::new(target, bytes, items, 0),
-            Err(reason) => Measure::unavailable(target, reason),
-        },
+        Strategy::RecycleBin => {
+            let (items, unlisted) = super::windows::deleted(min_age_days);
+            let paths: Vec<PathBuf> = items.into_iter().map(|item| item.content).collect();
+            let (bytes, sizer) = fsx::measure_all(&paths);
+            Measure::new(target, bytes, paths.len(), sizer.denied + unlisted)
+        }
         Strategy::DsStore => {
             let _ = min_age_days;
             let (files, denied) = ds_store_files();
@@ -676,7 +686,15 @@ pub fn running_conflicts(targets: &[Target]) -> Vec<String> {
     if !touches_caches {
         return Vec::new();
     }
+    #[cfg(windows)]
+    return super::windows::running_browsers();
 
+    #[cfg(not(windows))]
+    mac_conflicts()
+}
+
+#[cfg(not(windows))]
+fn mac_conflicts() -> Vec<String> {
     let snapshot = super::ram::snapshot(false);
     let mut names = Vec::new();
 
@@ -753,9 +771,6 @@ impl Cleaned {
 
 /// Cleans a target, reusing whatever a recent scan already measured.
 pub fn clean(target: Target, ctx: &Ctx, known: &super::sizes::Sizes) -> Cleaned {
-    if cfg!(windows) {
-        return Cleaned::skipped(target, "detox only reads on Windows for now");
-    }
     // Some targets can only ever be purged, whatever the user asked for.
     let policy = if target.always_purges() {
         ctx.policy().purging()
@@ -766,7 +781,23 @@ pub fn clean(target: Target, ctx: &Ctx, known: &super::sizes::Sizes) -> Cleaned 
     match target.strategy() {
         Strategy::Dirs(dirs) => clean_dirs(target, &dirs, &policy, ctx, known),
         #[cfg(windows)]
-        Strategy::RecycleBin => Cleaned::skipped(target, "not supported yet"),
+        Strategy::RecycleBin => {
+            let (items, denied) = super::windows::deleted(ctx.min_age_days);
+            if items.is_empty() && denied > 0 {
+                return Cleaned {
+                    status: Status::Failed,
+                    messages: vec![format!("{denied} deleted item(s) could not be read")],
+                    ..Cleaned::skipped(target, "")
+                };
+            }
+            finish(
+                target,
+                super::windows::empty(items, &policy),
+                Vec::new(),
+                &policy,
+                ctx,
+            )
+        }
         Strategy::DsStore => clean_ds_store(target, &policy, ctx),
         Strategy::Homebrew => clean_homebrew(target, ctx),
         Strategy::Docker => clean_docker(target, ctx),
@@ -908,7 +939,7 @@ fn clean_dirs(
     ctx: &Ctx,
     known: &super::sizes::Sizes,
 ) -> Cleaned {
-    let existing: Vec<&PathBuf> = dirs.iter().filter(|d| d.is_dir()).collect();
+    let existing: Vec<&PathBuf> = dirs.iter().filter(|d| is_there(d)).collect();
     if existing.is_empty() {
         return Cleaned::skipped(target, "directory not found");
     }
@@ -919,7 +950,11 @@ fn clean_dirs(
     }
 
     // The same list the measurement used: what was announced is what goes.
-    let (entries, unlisted) = entries_of(&existing, ctx.min_age_days);
+    let age = target.age_floor(ctx.min_age_days);
+    let (entries, unlisted) = entries_of(&existing, age);
+    if age > ctx.min_age_days {
+        messages.push("what changed in the last day is left alone".to_string());
+    }
     if entries.is_empty() && unlisted > 0 {
         // A failure, not a skip: what was asked for did not happen.
         return Cleaned {

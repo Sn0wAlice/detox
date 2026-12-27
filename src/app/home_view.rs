@@ -24,7 +24,6 @@ use crate::theme::{self, BLUE, BRIGHT, FAINT, GREEN, GREY, ORANGE, RED, Theme, b
 use crate::tui::Screen;
 
 /// What the right pane shows for a task.
-#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
     Findings,
@@ -63,22 +62,38 @@ const fn task(
 /// How far back the journal chart goes.
 const DAYS: usize = 30;
 
-#[cfg(not(windows))]
 const NOW: &str = "Right now";
 const SPACE: &str = "Disk space";
-#[cfg(not(windows))]
 const STARTUP: &str = "Startup";
-#[cfg(not(windows))]
 const BACK: &str = "Journal";
-#[cfg(not(windows))]
 const SYSTEM: &str = "System";
 
 /// Each system shows what it can do, and nothing else.
 #[cfg(windows)]
 #[rustfmt::skip]
 const TASKS: &[Task] = &[
-    task(SPACE, "Scan", "Measure what could be cleaned, delete nothing.", &["scan", "all"], Panel::Targets),
-    task(SPACE, "Storage", "What fills the disk: browse it.", &["storage"], Panel::None),
+    task(NOW, "Doctor", "What is wrong right now, and the fix for each.", &["doctor"], Panel::Findings),
+    task(NOW, "Live view", "Memory and CPU by application, as they move.", &["top"], Panel::Apps),
+    task(NOW, "Quit apps", "Tick the memory hogs: they get to save first.", &["ram", "--quit"], Panel::Apps),
+    task(NOW, "Developer tools", "Language servers and dev servers left running.", &["ram", "--dev"], Panel::DevTools),
+    task(NOW, "Memory", "What is using the RAM, as a report.", &["ram"], Panel::Apps),
+    task(NOW, "Overview", "Disk, memory, and what can be reclaimed.", &["info"], Panel::None),
+    task(SPACE, "Clean", "Pick the targets to clean.", &["clean"], Panel::Targets),
+    task(SPACE, "Storage", "What fills the disk: browse it, recycle what you pick.", &["storage"], Panel::None),
+    task(SPACE, "Scan", "Measure every target, delete nothing.", &["scan", "all"], Panel::Targets),
+    task(SPACE, "Build residue", "node_modules, target/, .venv… per project.", &["files", "clean"], Panel::None),
+    task(SPACE, "Old downloads", "Installers nobody opened in 6 months.", &["files", "downloads", "--clean"], Panel::None),
+    task(SPACE, "Large files", "The biggest files in your profile.", &["files", "large"], Panel::None),
+    task(SPACE, "Applications", "Installed applications, by size.", &["apps"], Panel::None),
+    task(SPACE, "App leftovers", "Data of Store applications that are gone.", &["orphans", "--clean"], Panel::None),
+    task(BACK, "History", "What detox did, and when.", &["history"], Panel::Runs),
+    task(BACK, "Undo", "Put back what the last run moved to the bin.", &["undo"], Panel::Runs),
+    task(STARTUP, "Login items", "Programs that open with your session.", &["agents", "login"], Panel::None),
+    task(STARTUP, "Disable agents", "Stop third-party programs from starting.", &["agents", "disable"], Panel::None),
+    task(STARTUP, "Enable agents", "Let them start again.", &["agents", "enable"], Panel::None),
+    task(STARTUP, "Watchdog", "A notification before the disk or memory runs out.", &["watch"], Panel::Watchdog),
+    task(SYSTEM, "Flush DNS cache", "Forget resolved names.", &["sys", "dns"], Panel::None),
+    task(SYSTEM, "Windows updates", "List them, install nothing.", &["sys", "updates"], Panel::None),
 ];
 
 #[cfg(not(windows))]
@@ -431,8 +446,6 @@ impl Home {
         frame.render_widget(Paragraph::new(Line::from(title)), area);
 
         let verdict = match &self.health {
-            // No verdict: nothing is examined there yet.
-            None if cfg!(windows) => Line::styled("read-only on Windows for now", t.fg(GREY)),
             None => Line::styled(
                 format!("{} examining", theme::spinner(self.tick)),
                 t.fg(GREY),
@@ -495,11 +508,6 @@ impl Home {
             Pressure::Normal => ("normal", GREEN),
             Pressure::Warn => ("high", ORANGE),
             Pressure::Critical => ("critical", RED),
-            // Windows gives no verdict: the share in use stands in for it.
-            Pressure::Unknown if cfg!(windows) => {
-                let percent = (memory.used * 100).checked_div(memory.total);
-                ("", theme::level(percent.unwrap_or(0)))
-            }
             Pressure::Unknown => ("unknown", GREY),
         };
         let mut chart = vec![figures(memory.used, memory.total)];
@@ -788,8 +796,7 @@ fn collect(tx: &Sender<Msg>, stopped: &Receiver<()>) {
         let (_stop, deep_stopped) = mpsc::channel::<()>();
         let deep = tx.clone();
         scope.spawn(move || {
-            // ponytail: processes are not read on Windows, so no findings.
-            while !cfg!(windows) {
+            loop {
                 let machine = Machine::collect();
                 let snapshot = ram::snapshot(false);
                 let dev = ram::dev_processes();
@@ -860,34 +867,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_only_lets_through_what_reads() {
-        let reads = |line: &str| {
-            let cli = <Cli as clap::Parser>::try_parse_from(line.split(' ')).unwrap();
-            crate::app::reads_on_windows(&cli.command.unwrap())
-        };
-        assert!(reads("detox scan all") && reads("detox storage"));
-        for line in [
-            "detox clean all",
-            "detox undo",
-            "detox files clean",
-            "detox sys dns",
-            "detox kill x",
-            "detox uninstall x",
-            "detox orphans --clean",
-            "detox watch on",
-            "detox agents disable x",
-            "detox schedule daily",
-        ] {
-            assert!(!reads(line), "{line}");
-        }
-        if cfg!(windows) {
-            for task in TASKS {
-                assert!(reads(&format!("detox {}", task.args.join(" "))));
-            }
-        }
-    }
-
-    #[test]
     fn every_task_draws_at_any_size_with_the_cursor_on_screen() {
         for (w, h) in [(1, 1), (20, 6), (80, 24), (200, 60)] {
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -902,7 +881,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn enter_never_runs_a_task_the_filter_hid() {
         let mut home = home();

@@ -60,7 +60,12 @@ pub(super) fn warn_missing_access(ctx: &Ctx, targets: &[Target]) {
         return;
     }
     ctx.printer.warn(format!(
-        "some of these targets are unreadable without Full Disk Access — {}",
+        "some of these targets are unreadable without {} — {}",
+        if cfg!(windows) {
+            "administrator rights"
+        } else {
+            "Full Disk Access"
+        },
         fsx::full_disk_access_hint()
     ));
 }
@@ -101,10 +106,7 @@ pub(super) fn scan_targets(ctx: &Ctx, targets: Vec<Target>) -> bool {
             fsx::full_disk_access_hint()
         ));
     }
-    // Nothing to run next where nothing can be cleaned.
-    if !cfg!(windows) {
-        render_next_clean(p, &measures);
-    }
+    render_next_clean(p, &measures);
     true
 }
 

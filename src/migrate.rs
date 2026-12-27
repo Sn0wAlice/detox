@@ -6,7 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::sys::{cmd, fsx};
+#[cfg(not(windows))]
+use crate::sys::cmd;
+use crate::sys::fsx;
+#[cfg(not(windows))]
 use crate::task::{schedule, watch};
 
 /// Carries over what the old name left behind. An error means the exclusions
@@ -23,8 +26,11 @@ pub fn run() -> Result<(), String> {
         move_dir(&base)?;
     }
 
-    agent("com.detox-mac.cleanup", &schedule::plist_path());
-    agent("com.detox-mac.watch", &watch::plist_path());
+    #[cfg(not(windows))]
+    {
+        agent("com.detox-mac.cleanup", &schedule::plist_path());
+        agent("com.detox-mac.watch", &watch::plist_path());
+    }
     Ok(())
 }
 
@@ -38,6 +44,7 @@ fn move_dir(base: &Path) -> Result<(), String> {
         .map_err(|err| format!("cannot move {} to {}: {err}", old.display(), new.display()))
 }
 
+#[cfg(not(windows))]
 /// Reinstalls a loaded agent under its new label. One that is not loaded was
 /// turned off on purpose, and stays as it is.
 fn agent(old_label: &str, new: &Path) {
@@ -60,6 +67,7 @@ fn agent(old_label: &str, new: &Path) {
     let _ = cmd::run("launchctl", &["remove", old_label]);
 }
 
+#[cfg(not(windows))]
 /// Only the label and the log change: the program may well live in a folder
 /// that is still called `detox-mac`.
 fn relabel(body: &str) -> String {
@@ -89,6 +97,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn relabelling_leaves_the_program_path_alone() {
         let body = "<string>com.detox-mac.cleanup</string><string>/src/detox-mac/detox</string><string>/s/detox-mac/schedule.log</string>";

@@ -81,7 +81,15 @@ const RULES: &[Rule] = &[
         extensions: &[],
         artifacts: &["build", ".gradle"],
         confirm: None,
-        clean_command: Some(&["./gradlew", "clean", "--offline"]),
+        clean_command: Some(&[
+            if cfg!(windows) {
+                "./gradlew.bat"
+            } else {
+                "./gradlew"
+            },
+            "clean",
+            "--offline",
+        ]),
     },
     Rule {
         language: "maven",
@@ -193,7 +201,22 @@ pub struct Filter {
 }
 
 /// Directories there is no point descending into.
-const SKIPPED: &[&str] = &["Library", "Applications", ".Trash", "Pictures", "Movies"];
+const SKIPPED: &[&str] = &[
+    "Library",
+    "Applications",
+    ".Trash",
+    "Pictures",
+    "Movies",
+    #[cfg(windows)]
+    "AppData",
+    #[cfg(windows)]
+    "$RECYCLE.BIN",
+    #[cfg(windows)]
+    "System Volume Information",
+    // Installed programs, not projects.
+    #[cfg(windows)]
+    "scoop",
+];
 
 /// Walks the tree looking for build residue, without measuring it.
 ///
@@ -242,7 +265,7 @@ fn visit(
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if kind.is_symlink() {
+        if kind.is_symlink() || crate::sys::fsx::is_cloud_only(&entry) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
@@ -424,6 +447,14 @@ pub fn remove_one(residue: &Residue, toolchain: bool, ctx: &Ctx) -> Removed {
     if policy.excludes.blocks(&residue.path) {
         report.bytes = 0;
         report.error = Some("protected by your exclusions".to_string());
+        return report;
+    }
+
+    // Before the project's own tool: it would not ask.
+    #[cfg(windows)]
+    if let Some(why) = crate::sys::win::guard::keep(&residue.path) {
+        report.bytes = 0;
+        report.error = Some(why.to_string());
         return report;
     }
 

@@ -363,12 +363,18 @@ pub fn size_of(path: &Path) -> u64 {
 /// Whether the process can read the parts of the home library that macOS
 /// protects. Without it, whole targets silently measure zero.
 pub fn has_full_disk_access() -> bool {
-    // Reading this directory is exactly what the Full Disk Access grant
-    // controls; it exists on every macOS install.
-    let probe = home_join("Library/Safari");
-    match fs::read_dir(&probe) {
-        Ok(_) => true,
-        Err(err) => err.kind() != io::ErrorKind::PermissionDenied,
+    // What Windows hides, it shows to an administrator.
+    #[cfg(windows)]
+    return super::cmd::is_root();
+    #[cfg(not(windows))]
+    {
+        // Reading this directory is exactly what the Full Disk Access grant
+        // controls; it exists on every macOS install.
+        let probe = home_join("Library/Safari");
+        match fs::read_dir(&probe) {
+            Ok(_) => true,
+            Err(err) => err.kind() != io::ErrorKind::PermissionDenied,
+        }
     }
 }
 
@@ -430,7 +436,7 @@ impl Removal {
                 self.freed += bytes;
             }
             Disposal::Trash => {
-                let destination = move_to_trash(path, policy.dry_run)?;
+                let destination = move_to_trash(path, bytes, policy.dry_run)?;
                 self.trashed += bytes;
                 self.moves.push(Move {
                     from: path.to_path_buf(),
@@ -444,31 +450,41 @@ impl Removal {
     }
 }
 
-/// Refuses to remove anything on Windows. Before lifting this: exclusion
-/// patterns only split paths on `/`, so they would protect nothing there.
-fn may_remove() -> io::Result<()> {
-    if cfg!(windows) {
-        return Err(io::Error::other("detox only reads on Windows for now"));
+/// Refuses what must never go, whoever asks: see `win::guard`.
+#[cfg(windows)]
+fn may_remove(path: &Path, disposal: Disposal) -> io::Result<()> {
+    use crate::sys::win::{guard, recycle};
+    if disposal == Disposal::Purge && recycle::holds(path) {
+        return Ok(());
     }
-    Ok(())
+    match guard::keep(path) {
+        Some(why) => Err(io::Error::other(format!("{}: {why}", format::tilde(path)))),
+        None => Ok(()),
+    }
 }
 
 /// Removes an entry (file, link or directory) without following symlinks.
 fn remove_for_good(path: &Path, dry_run: bool) -> io::Result<()> {
-    may_remove()?;
+    #[cfg(windows)]
+    may_remove(path, Disposal::Purge)?;
     if dry_run {
         return Ok(());
     }
     let meta = fs::symlink_metadata(path)?;
     if meta.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+        return fs::remove_dir_all(path);
     }
+    // A link to a folder is a folder to Windows.
+    #[cfg(windows)]
+    if std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type()) {
+        return fs::remove_dir(path);
+    }
+    fs::remove_file(path)
 }
 
 /// The trash that serves a given path: the user's own, or the one on the
 /// volume the path lives on.
+#[cfg(not(windows))]
 pub fn trash_dir_for(path: &Path) -> PathBuf {
     let components: Vec<_> = path.components().collect();
     // `/Volumes/<name>/…` has its own trash; moving across volumes would fail.
@@ -489,11 +505,18 @@ pub fn uid() -> u32 {
     0
 }
 
+/// Moves an entry to the Recycle Bin, returning where it landed.
+#[cfg(windows)]
+pub fn move_to_trash(path: &Path, bytes: u64, dry_run: bool) -> io::Result<PathBuf> {
+    may_remove(path, Disposal::Trash)?;
+    crate::sys::win::recycle::send(path, bytes, dry_run)
+}
+
 /// Moves an entry to the trash, returning where it landed.
 ///
 /// A name already taken in the trash is never overwritten.
-pub fn move_to_trash(path: &Path, dry_run: bool) -> io::Result<PathBuf> {
-    may_remove()?;
+#[cfg(not(windows))]
+pub fn move_to_trash(path: &Path, _bytes: u64, dry_run: bool) -> io::Result<PathBuf> {
     let trash = trash_dir_for(path);
     let name = path
         .file_name()
@@ -518,6 +541,7 @@ pub fn move_to_trash(path: &Path, dry_run: bool) -> io::Result<PathBuf> {
 }
 
 /// A name that is still free inside `dir`.
+#[cfg(not(windows))]
 fn free_name(dir: &Path, name: &str) -> PathBuf {
     let candidate = dir.join(name);
     if !candidate.exists() {
@@ -668,6 +692,8 @@ pub fn walk_files(
             for entry in entries {
                 match entry.kind {
                     bulk::Kind::Dir if prune(&entry.name) => {}
+                    // Listing it would download it.
+                    bulk::Kind::Dir if cfg!(windows) && entry.flags & SF_DATALESS != 0 => {}
                     bulk::Kind::Dir => extra.push((dir.join(&entry.name), depth + 1)),
                     bulk::Kind::Symlink => {}
                     _ if wanted(&entry.name) => {
@@ -695,9 +721,31 @@ const SKIPPED_DIRS: &[&str] = &[
     ".cargo",
     ".rustup",
     "Applications",
+    #[cfg(windows)]
+    "AppData",
+    #[cfg(windows)]
+    "$RECYCLE.BIN",
+    #[cfg(windows)]
+    "System Volume Information",
 ];
 
+/// Whether opening an entry would download it. Only asked on Windows, where
+/// a listing already knows.
+pub fn is_cloud_only(entry: &fs::DirEntry) -> bool {
+    #[cfg(windows)]
+    return entry.metadata().is_ok_and(|meta| {
+        use std::os::windows::fs::MetadataExt;
+        crate::sys::win::cloud_only(meta.file_attributes())
+    });
+    #[cfg(not(windows))]
+    {
+        let _ = entry;
+        false
+    }
+}
+
 /// Lists the `.plist` files of a directory, sorted by name.
+#[cfg(not(windows))]
 pub fn plists(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -737,6 +785,8 @@ mod tests {
         // multiple of the block size — never the apparent 15 bytes.
         let measured = size_of(&dir);
         assert!(measured >= 15);
+        // NTFS keeps a tiny file in its own record, not in blocks.
+        #[cfg(unix)]
         assert_eq!(measured % 512, 0);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -777,6 +827,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    // NTFS only makes a hole of what was marked as one.
+    #[cfg(unix)]
     #[test]
     fn sparse_files_are_not_overstated() {
         let dir = temp_dir("sparse");
@@ -866,6 +918,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn trash_of_a_volume_is_on_that_volume() {
         let external = Path::new("/Volumes/Backup/old/file.txt");
@@ -891,6 +944,8 @@ mod tests {
         let landed = &result.moves[0].to;
         assert!(landed.exists());
         fs::remove_file(landed).unwrap();
+        #[cfg(windows)]
+        crate::sys::win::recycle::forget(landed);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
