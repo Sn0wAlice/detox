@@ -5,7 +5,8 @@ so that a mistake is not the end of the story.
 
 ## Deletion goes to the trash
 
-By default nothing is destroyed: entries are **moved to `~/.Trash`**, which
+By default nothing is destroyed: entries are **moved to `~/.Trash`** (on Linux,
+to [the trash of your file manager](Linux.md#the-trash)), which
 makes every cleanup reversible. The output says so, because "freed" would be a
 lie — the blocks are still allocated until the trash is emptied:
 
@@ -30,6 +31,9 @@ silently deleting them, the tool says so and points at `--purge`.
 - build residue removed by the language's own tool (`cargo clean`…), and what
   the package managers prune in `clean code`. They can be rebuilt or
   downloaded again.
+
+On Linux, add `sys-packages` and `journal`: apt, dnf, pacman, zypper, apk and
+`journalctl` clean their own files, and only when you run `detox` as root.
 
 ## Before it starts
 

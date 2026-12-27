@@ -1,5 +1,7 @@
 //! Startup agents and daemons (`launchd`).
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,13 @@ impl Scope {
     pub const ALL: [Scope; 3] = [Scope::User, Scope::System, Scope::Daemon];
 
     pub fn label(self) -> &'static str {
+        if cfg!(target_os = "linux") {
+            return match self {
+                Scope::User => "Your units (~/.config/systemd/user)",
+                Scope::System => "Units of every user (/etc/systemd/user)",
+                Scope::Daemon => "System units (/etc/systemd/system)",
+            };
+        }
         match self {
             Scope::User => "User LaunchAgents",
             Scope::System => "System LaunchAgents",
@@ -48,6 +57,13 @@ impl Scope {
     }
 }
 
+/// Whose agents are never touched.
+pub const VENDOR: &str = if cfg!(target_os = "linux") {
+    "from packages"
+} else {
+    "Apple"
+};
+
 /// A startup agent.
 #[derive(Debug, Clone, Serialize)]
 pub struct Agent {
@@ -60,7 +76,11 @@ pub struct Agent {
     pub loaded: bool,
 }
 
+#[cfg(target_os = "linux")]
+pub use super::systemd::{apply_to_agent as apply, collect};
+
 /// Lists every visible agent, ordered by location then by label.
+#[cfg(not(target_os = "linux"))]
 pub fn collect() -> Vec<Agent> {
     let loaded = loaded_labels();
     let mut agents = Vec::new();
@@ -152,6 +172,7 @@ impl Action {
 }
 
 /// Applies an action to an agent.
+#[cfg(not(target_os = "linux"))]
 pub fn apply(agent: &Agent, action: Action, ctx: &Ctx) -> Outcome {
     let name = format!("{} {}", action.verb(), agent.label);
 

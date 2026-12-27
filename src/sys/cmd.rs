@@ -67,13 +67,18 @@ pub fn run_in<S: AsRef<OsStr>>(dir: &Path, program: &str, args: &[S]) -> Result<
     check(program, output)
 }
 
+#[cfg(target_os = "linux")]
+pub use super::linux::exists;
+
 /// Whether an executable is reachable through `PATH`.
+#[cfg(not(target_os = "linux"))]
 pub fn exists(program: &str) -> bool {
     let finder = if cfg!(windows) { "where" } else { "which" };
     run(finder, &[program]).is_ok()
 }
 
 /// Value of a `sysctl` key.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn sysctl(key: &str) -> Option<String> {
     run("sysctl", &["-n", key]).ok().map(|o| o.stdout)
 }

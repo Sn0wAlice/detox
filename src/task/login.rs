@@ -2,6 +2,8 @@
 //! General › Login Items). They are not `launchd` agents, so `agents` alone
 //! never saw Notion or Nextcloud starting with the session.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use super::{Outcome, Status};
 use crate::sys::cmd;
 
@@ -19,7 +21,11 @@ const LIST: &str = r#"tell application "System Events"
 end tell
 return out"#;
 
+#[cfg(target_os = "linux")]
+pub use super::systemd::{login_items as list, remove_login_item as remove};
+
 /// Every login item. Empty when System Events cannot be asked.
+#[cfg(not(target_os = "linux"))]
 pub fn list() -> Vec<LoginItem> {
     let Ok(out) = cmd::run("osascript", &["-e", LIST]) else {
         return Vec::new();
@@ -42,6 +48,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// Stops an item from opening at login. The app itself is not touched.
+#[cfg(not(target_os = "linux"))]
 pub fn remove(item: &LoginItem, dry_run: bool) -> Outcome {
     let action = format!("Login item {}", item.name);
     let undo = format!(

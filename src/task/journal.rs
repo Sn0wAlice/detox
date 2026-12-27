@@ -204,6 +204,8 @@ pub fn undo(run: &Run, dry_run: bool) -> Restored {
             Ok(()) => {
                 result.restored += 1;
                 result.bytes += entry.bytes;
+                #[cfg(target_os = "linux")]
+                crate::sys::trash::forget(&entry.to);
             }
             Err(err) => result
                 .errors

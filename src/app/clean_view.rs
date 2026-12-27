@@ -141,7 +141,16 @@ pub(super) fn render_next_clean(p: &Printer, measures: &[clean::Measure]) {
         p.info(format!(
             "  {}     {}",
             p.accent(&command),
-            p.dim("to the trash, undoable with detox undo")
+            p.dim(
+                if worth
+                    .iter()
+                    .any(|t| ["sys-packages", "journal"].contains(t))
+                {
+                    "to the trash; sys-packages and journal for good, as root"
+                } else {
+                    "to the trash, undoable with detox undo"
+                }
+            )
         ));
     }
     if !data.is_empty() {

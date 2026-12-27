@@ -7,12 +7,7 @@ use super::*;
 /// The application bundle a name refers to, or why it cannot be decided.
 pub(super) fn find_bundle(query: &str) -> Result<PathBuf, String> {
     let bundles = scan::application_bundles();
-    let name_of = |path: &PathBuf| {
-        path.file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string()
-    };
+    let name_of = |path: &PathBuf| scan::app_name(path);
 
     // An exact name wins outright, so `Notes` never drags in `Notes Helper`.
     if let Some(exact) = bundles
@@ -52,11 +47,17 @@ pub(super) fn uninstall(ctx: &Ctx, query: &str) -> bool {
             return false;
         }
     };
-    let name = bundle
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
+    let name = scan::app_name(&bundle);
+    #[cfg(target_os = "linux")]
+    if let Some(command) = crate::task::linux_apps::uninstall_command(&bundle) {
+        if ctx.json {
+            emit(json!({ "application": name, "command": command }));
+        }
+        p.error(format!(
+            "{name} belongs to a package manager, which knows all that goes with it: {command}"
+        ));
+        return false;
+    }
 
     let Some(bundle_id) = orphans::bundle_id(&bundle) else {
         p.error(format!(
@@ -81,11 +82,12 @@ pub(super) fn uninstall(ctx: &Ctx, query: &str) -> bool {
     let snapshot = ram::snapshot(true);
     progress.finish();
 
-    if let Some(group) = snapshot
-        .groups
-        .iter()
-        .find(|group| group.bundle.as_deref() == Some(bundle.as_path()))
-    {
+    if let Some(group) = snapshot.groups.iter().find(|group| {
+        group.bundle.as_deref() == Some(bundle.as_path())
+                // An AppImage runs from its own file.
+                || cfg!(target_os = "linux")
+                    && (group.processes.iter()).any(|p| std::path::Path::new(&p.path).starts_with(&bundle))
+    }) {
         p.error(format!(
             "{} is running ({} process(es)) — quit it first, or: detox kill {}",
             name,
@@ -204,7 +206,10 @@ pub(super) fn uninstall(ctx: &Ctx, query: &str) -> bool {
             ));
         }
     } else {
-        p.success(format!("{name} removed — {} item(s)", removal.removed));
+        // `/opt` is root's: a refusal must not read as a success.
+        if !cfg!(target_os = "linux") || removal.removed > 0 {
+            p.success(format!("{name} removed — {} item(s)", removal.removed));
+        }
         for error in removal.errors.iter().take(5) {
             p.error(error);
         }
@@ -277,7 +282,11 @@ pub(super) fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) ->
     progress.finish();
 
     if installed.is_empty() {
-        p.error("not one application bundle could be read — refusing to guess what is an orphan");
+        p.error(if cfg!(target_os = "linux") {
+            "neither Flatpak nor Snap lists an application here: there is nothing to compare with, so nothing can be called a leftover"
+        } else {
+            "not one application bundle could be read — refusing to guess what is an orphan"
+        });
         return false;
     }
 
@@ -337,8 +346,15 @@ pub(super) fn leftovers(ctx: &Ctx, remove: bool, only: &[String], top: usize) ->
             p.info(p.dim(&format!("  … and {} more", leftovers.len() - shown.len())));
         }
         p.info("");
-        p.info(p.dim("  Only directories named after a bundle identifier are matched, so this"));
-        p.info(p.dim("  list is short of what is really there — and never guesses."));
+        if cfg!(target_os = "linux") {
+            p.info(p.dim("  Flatpak and Snap data only: what a distribution package leaves in"));
+            p.info(p.dim("  ~/.config says nothing sure about where it came from."));
+        } else {
+            p.info(
+                p.dim("  Only directories named after a bundle identifier are matched, so this"),
+            );
+            p.info(p.dim("  list is short of what is really there — and never guesses."));
+        }
         p.info(p.dim(&format!(
             "  detox orphans --clean{}   removes them",
             only.iter().map(|id| format!(" {id}")).collect::<String>()

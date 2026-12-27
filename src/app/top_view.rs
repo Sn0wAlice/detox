@@ -72,6 +72,13 @@ pub(super) fn top(ctx: &Ctx) -> bool {
     result.is_ok()
 }
 
+#[cfg(target_os = "linux")]
+fn cmd_load() -> String {
+    let load = crate::sys::linux::read("/proc/loadavg");
+    load.split(' ').next().unwrap_or_default().to_string()
+}
+
+#[cfg(not(target_os = "linux"))]
 fn cmd_load() -> String {
     crate::sys::cmd::sysctl("vm.loadavg")
         .and_then(|raw| {

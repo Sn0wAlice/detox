@@ -3,12 +3,16 @@
 
 use std::ffi::OsString;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub use linux::read_dir;
+#[cfg(target_os = "macos")]
 pub use macos::read_dir;
 #[cfg(windows)]
 pub use windows::{entry, read_dir};
@@ -18,7 +22,8 @@ pub use windows::{entry, read_dir};
 pub struct Entry {
     pub name: OsString,
     pub kind: Kind,
-    /// Bytes allocated on disk (all forks), 0 for directories.
+    /// Bytes allocated on disk (all forks), 0 for directories
+    /// except on Linux, where they take room.
     pub allocated: u64,
     pub dev: u64,
     pub ino: u64,

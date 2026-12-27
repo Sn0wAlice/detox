@@ -1,9 +1,15 @@
 //! System operations: DNS, Spotlight, memory, snapshots, updates.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use super::{Ctx, Outcome, Status};
 use crate::sys::cmd;
 
+#[cfg(target_os = "linux")]
+pub use super::linux::{check_updates, drop_caches as purge_memory, flush_dns};
+
 /// Flushes the system DNS cache (requires root).
+#[cfg(not(target_os = "linux"))]
 pub fn flush_dns(ctx: &Ctx) -> Outcome {
     let action = "DNS cache";
 
@@ -32,6 +38,9 @@ pub fn flush_dns(ctx: &Ctx) -> Outcome {
 /// Rebuilds the Spotlight index of the boot volume (requires root).
 pub fn reindex_spotlight(ctx: &Ctx) -> Outcome {
     let action = "Spotlight index";
+    if cfg!(target_os = "linux") {
+        return Outcome::skipped(action, "this only exists on macOS");
+    }
 
     if !cmd::is_root() {
         return Outcome::skipped(action, "requires sudo — run the command again with sudo");
@@ -47,6 +56,7 @@ pub fn reindex_spotlight(ctx: &Ctx) -> Outcome {
 }
 
 /// Frees inactive memory (requires root).
+#[cfg(not(target_os = "linux"))]
 pub fn purge_memory(ctx: &Ctx) -> Outcome {
     let action = "Inactive memory";
 
@@ -66,6 +76,9 @@ pub fn purge_memory(ctx: &Ctx) -> Outcome {
 /// Removes local Time Machine snapshots to free purgeable space.
 pub fn thin_snapshots(ctx: &Ctx) -> Outcome {
     let action = "Local Time Machine snapshots";
+    if cfg!(target_os = "linux") {
+        return Outcome::skipped(action, "this only exists on macOS");
+    }
 
     if ctx.dry_run {
         return Outcome::new(action, Status::Simulated)
@@ -91,6 +104,9 @@ pub fn thin_snapshots(ctx: &Ctx) -> Outcome {
 /// still boot is touched.
 pub fn prune_simulators(ctx: &Ctx) -> Outcome {
     let action = "Unavailable simulators";
+    if cfg!(target_os = "linux") {
+        return Outcome::skipped(action, "this only exists on macOS");
+    }
 
     if !cmd::exists("xcrun") {
         return Outcome::skipped(action, "Xcode command line tools are not installed");
@@ -121,6 +137,9 @@ pub fn prune_simulators(ctx: &Ctx) -> Outcome {
 /// nothing a build cannot remake.
 pub fn exclude_builds(ctx: &Ctx) -> Outcome {
     let action = "Build dirs out of Time Machine";
+    if cfg!(target_os = "linux") {
+        return Outcome::skipped(action, "this only exists on macOS");
+    }
     if !cmd::exists("tmutil") {
         return Outcome::skipped(action, "tmutil is not available");
     }
@@ -168,6 +187,7 @@ pub fn exclude_builds(ctx: &Ctx) -> Outcome {
 }
 
 /// Lists available macOS updates (read only).
+#[cfg(not(target_os = "linux"))]
 pub fn check_updates() -> Outcome {
     let action = "macOS updates";
 

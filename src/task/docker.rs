@@ -20,6 +20,10 @@ pub fn availability() -> Result<(), String> {
     }
     match cmd::run("docker", &["version", "--format", "{{.Server.Version}}"]) {
         Ok(_) => Ok(()),
+        // It runs, and answers root and its group only.
+        Err(err) if cfg!(target_os = "linux") && err.contains("permission denied") => {
+            Err("Docker refuses your user: use sudo, or join the docker group".to_string())
+        }
         Err(_) => Err("the Docker daemon is not running".to_string()),
     }
 }

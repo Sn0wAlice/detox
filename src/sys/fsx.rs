@@ -103,7 +103,7 @@ fn has_dataless_flag(meta: &fs::Metadata) -> bool {
 ///
 /// It takes no space, so counting it would inflate every total — and deleting
 /// it would remove the real file from iCloud, on every device.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 pub fn is_evicted(path: &Path, meta: &fs::Metadata) -> bool {
     if has_dataless_flag(meta) {
         return true;
@@ -199,7 +199,9 @@ impl Sizer {
     }
 
     #[cfg(unix)]
+    #[cfg_attr(target_os = "linux", allow(unused_variables))]
     fn count_file(&mut self, path: &Path, meta: &fs::Metadata) -> u64 {
+        #[cfg(target_os = "macos")]
         if is_evicted(path, meta) {
             self.evicted += 1;
             return 0;
@@ -218,9 +220,10 @@ impl Sizer {
 
     /// The same as [`Sizer::count_file`], from what a bulk listing returned.
     fn count_entry(&mut self, entry: &bulk::Entry) -> u64 {
-        let icloud_stub = Path::new(&entry.name)
-            .extension()
-            .is_some_and(|ext| ext == "icloud")
+        let icloud_stub = !cfg!(target_os = "linux")
+            && Path::new(&entry.name)
+                .extension()
+                .is_some_and(|ext| ext == "icloud")
             && entry.name.as_encoded_bytes().first() == Some(&b'.');
         if entry.flags & SF_DATALESS != 0 || icloud_stub {
             self.evicted += 1;
@@ -284,6 +287,8 @@ pub fn measure_each_with(
     for (index, path) in roots.iter().enumerate() {
         match fs::symlink_metadata(path) {
             Ok(meta) if meta.is_dir() => {
+                #[cfg(target_os = "linux")]
+                trees[index].0.store(occupied(&meta), Ordering::Relaxed);
                 trees[index].1.store(1, Ordering::Relaxed);
                 seed.push((path.clone(), index));
                 continue;
@@ -315,6 +320,7 @@ pub fn measure_each_with(
                                 worker.evicted += 1;
                                 continue;
                             }
+                            found += entry.allocated;
                             extra.push((dir.join(&entry.name), root));
                         } else {
                             found += worker.count_entry(&entry);
@@ -376,6 +382,8 @@ pub fn has_full_disk_access() -> bool {
 pub fn full_disk_access_hint() -> &'static str {
     if cfg!(windows) {
         "run detox from an administrator terminal to read them"
+    } else if cfg!(target_os = "linux") {
+        "they are not yours: run detox with sudo to read them"
     } else {
         "grant Full Disk Access to your terminal in System Settings › Privacy & Security"
     }
@@ -461,14 +469,18 @@ fn remove_for_good(path: &Path, dry_run: bool) -> io::Result<()> {
     }
     let meta = fs::symlink_metadata(path)?;
     if meta.is_dir() {
-        fs::remove_dir_all(path)
+        fs::remove_dir_all(path)?;
     } else {
-        fs::remove_file(path)
+        fs::remove_file(path)?;
     }
+    #[cfg(target_os = "linux")]
+    super::trash::forget(path);
+    Ok(())
 }
 
 /// The trash that serves a given path: the user's own, or the one on the
 /// volume the path lives on.
+#[cfg(not(target_os = "linux"))]
 pub fn trash_dir_for(path: &Path) -> PathBuf {
     let components: Vec<_> = path.components().collect();
     // `/Volumes/<name>/…` has its own trash; moving across volumes would fail.
@@ -482,16 +494,27 @@ pub fn trash_dir_for(path: &Path) -> PathBuf {
 /// Numeric id of the current user, read from the ownership of its own home
 /// directory — no libc binding needed for a single number.
 pub fn uid() -> u32 {
+    // Under sudo the home can still be the user's: ask the process itself.
     #[cfg(unix)]
-    return fs::metadata(home()).map(|meta| meta.uid()).unwrap_or(0);
+    let owned = if cfg!(target_os = "linux") {
+        PathBuf::from("/proc/self")
+    } else {
+        home()
+    };
+    #[cfg(unix)]
+    return fs::metadata(owned).map(|meta| meta.uid()).unwrap_or(0);
     // The temporary folder is already the user's own.
     #[cfg(windows)]
     0
 }
 
+#[cfg(target_os = "linux")]
+use super::trash::put as move_to_trash;
+
 /// Moves an entry to the trash, returning where it landed.
 ///
 /// A name already taken in the trash is never overwritten.
+#[cfg(not(target_os = "linux"))]
 pub fn move_to_trash(path: &Path, dry_run: bool) -> io::Result<PathBuf> {
     may_remove()?;
     let trash = trash_dir_for(path);
@@ -518,6 +541,7 @@ pub fn move_to_trash(path: &Path, dry_run: bool) -> io::Result<PathBuf> {
 }
 
 /// A name that is still free inside `dir`.
+#[cfg(not(target_os = "linux"))]
 fn free_name(dir: &Path, name: &str) -> PathBuf {
     let candidate = dir.join(name);
     if !candidate.exists() {
@@ -698,6 +722,7 @@ const SKIPPED_DIRS: &[&str] = &[
 ];
 
 /// Lists the `.plist` files of a directory, sorted by name.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn plists(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -835,7 +860,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     #[test]
     fn icloud_placeholders_are_recognised() {
         let dir = temp_dir("icloud");
@@ -853,6 +878,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn evicted_files_are_not_counted_as_space() {
         let dir = temp_dir("icloud-size");
@@ -866,6 +892,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn trash_of_a_volume_is_on_that_volume() {
         let external = Path::new("/Volumes/Backup/old/file.txt");
@@ -890,7 +917,7 @@ mod tests {
 
         let landed = &result.moves[0].to;
         assert!(landed.exists());
-        fs::remove_file(landed).unwrap();
+        remove_for_good(landed, false).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 }

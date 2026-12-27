@@ -35,8 +35,20 @@ pub struct Sizes {
     entries: HashMap<PathBuf, Record>,
 }
 
+/// Where the figures kept between two commands go. On Linux `/tmp` is shared:
+/// another account could leave a link there, or figures of its own.
+pub fn state_dir() -> PathBuf {
+    if !cfg!(target_os = "linux") {
+        return std::env::temp_dir();
+    }
+    let journal = super::journal::dir();
+    let dir = journal.parent().unwrap_or(&journal).to_path_buf();
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 fn path() -> PathBuf {
-    std::env::temp_dir().join(format!("detox-sizes-{}.json", fsx::uid()))
+    state_dir().join(format!("detox-sizes-{}.json", fsx::uid()))
 }
 
 /// Remembers what a scan measured.
@@ -63,7 +75,7 @@ pub fn save(measured: &[(PathBuf, u64)]) {
 }
 
 fn totals_path() -> PathBuf {
-    std::env::temp_dir().join(format!("detox-totals-{}.json", fsx::uid()))
+    state_dir().join(format!("detox-totals-{}.json", fsx::uid()))
 }
 
 /// Remembers each target's total, merged with what earlier scans measured.

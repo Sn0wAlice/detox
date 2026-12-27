@@ -25,7 +25,10 @@ pub(super) fn info(ctx: &Ctx) -> bool {
     if !machine.host.is_empty() {
         p.field("Name", &machine.host);
     }
-    p.field("macOS", format!("{} ({})", machine.os, machine.build));
+    p.field(
+        crate::sys::OS,
+        format!("{} ({})", machine.os, machine.build),
+    );
     p.field("CPU", format!("{} — {} cores", machine.cpu, machine.cores));
     p.field(
         "Memory",
@@ -65,8 +68,9 @@ pub(super) fn info(ctx: &Ctx) -> bool {
         p.field(
             "Battery",
             format!(
-                "health {}%, {} cycles",
-                battery.health_percent, battery.cycles
+                "health {}%, {}",
+                battery.health_percent,
+                battery.cycles_label()
             ),
         );
     }
@@ -84,7 +88,7 @@ pub(super) fn info(ctx: &Ctx) -> bool {
     p.heading("Startup");
     p.field(
         "Agents",
-        format!("{third_party} third-party, {apple} Apple"),
+        format!("{third_party} third-party, {apple} {}", agents::VENDOR),
     );
     let logins = login::list();
     if !logins.is_empty() {

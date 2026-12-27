@@ -88,6 +88,10 @@ pub enum Target {
     CrashDumps,
     /// Windows: Explorer's thumbnail and icon caches.
     Thumbs,
+    /// Linux: packages the distribution's manager downloaded.
+    SystemPackages,
+    /// Linux: old files of the systemd journal.
+    Journal,
 }
 
 impl Target {
@@ -95,7 +99,7 @@ impl Target {
     ///
     /// Anything holding data the user cannot get back for free is left out:
     /// simulators and iOS backups have to be named.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     pub const DEFAULT: &[Target] = &[
         Target::Cache,
         Target::ContainerCache,
@@ -112,7 +116,7 @@ impl Target {
     ];
 
     /// Every target that can be named on the command line.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     pub const EVERY: &[Target] = &[
         Target::Cache,
         Target::ContainerCache,
@@ -144,6 +148,47 @@ impl Target {
     #[cfg(windows)]
     pub const DEFAULT: &[Target] = Target::EVERY;
 
+    /// Not `trash-all`: it holds what `trash` does, and would count it twice.
+    #[cfg(target_os = "linux")]
+    pub const DEFAULT: &[Target] = &[
+        Target::Cache,
+        Target::ContainerCache,
+        Target::AppCache,
+        Target::PkgCache,
+        Target::Trash,
+        Target::Logs,
+        Target::Docker,
+        Target::Code,
+        Target::SystemPackages,
+        Target::Journal,
+    ];
+
+    #[cfg(target_os = "linux")]
+    pub const EVERY: &[Target] = &[
+        Target::Cache,
+        Target::ContainerCache,
+        Target::AppCache,
+        Target::PkgCache,
+        Target::Trash,
+        Target::TrashAll,
+        Target::Logs,
+        Target::Docker,
+        Target::Code,
+        Target::Vm,
+        Target::SystemPackages,
+        Target::Journal,
+    ];
+
+    #[cfg(target_os = "linux")]
+    pub const QUICK: &[Target] = &[
+        Target::Cache,
+        Target::PkgCache,
+        Target::Trash,
+        Target::Logs,
+        Target::SystemPackages,
+        Target::Journal,
+    ];
+
     #[cfg(windows)]
     pub const EVERY: &[Target] = &[
         Target::Temp,
@@ -159,7 +204,7 @@ impl Target {
     ];
 
     /// Targets measured by a bare `detox scan`.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     pub const QUICK: &[Target] = &[
         Target::Cache,
         Target::PkgCache,
@@ -193,6 +238,8 @@ impl Target {
             Target::Shaders => "Shader caches",
             Target::CrashDumps => "Crash dumps & reports",
             Target::Thumbs => "Thumbnail caches",
+            Target::SystemPackages => "System package downloads",
+            Target::Journal => "Old system journals",
         }
     }
 
@@ -220,6 +267,8 @@ impl Target {
             Target::Shaders => "shaders",
             Target::CrashDumps => "crash-dumps",
             Target::Thumbs => "thumbs",
+            Target::SystemPackages => "sys-packages",
+            Target::Journal => "journal",
         }
     }
 
@@ -248,12 +297,14 @@ impl Target {
             | Target::Temp
             | Target::Shaders
             | Target::CrashDumps
+            | Target::Journal
             | Target::Thumbs => Risk::Cache,
             Target::PkgCache
             | Target::Docker
             | Target::Xcode
             | Target::Code
             | Target::Simulators
+            | Target::SystemPackages
             | Target::Updates => Risk::Rebuildable,
             // An archive is the only copy of the dSYMs for a build that
             // shipped. Rebuilding produces different ones, so a crash report
@@ -275,7 +326,14 @@ impl Target {
     /// trash into the trash, or piling up thousands of identically named
     /// `.DS_Store` files.
     fn always_purges(self) -> bool {
-        matches!(self, Target::Trash | Target::TrashAll | Target::DsStore)
+        matches!(
+            self,
+            Target::Trash
+                | Target::TrashAll
+                | Target::DsStore
+                | Target::SystemPackages
+                | Target::Journal
+        )
     }
 
     #[cfg(windows)]
@@ -287,7 +345,16 @@ impl Target {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    fn strategy(self) -> Strategy {
+        match self {
+            Target::Docker => Strategy::Docker,
+            Target::Code => Strategy::Code,
+            _ => Strategy::Dirs(super::linux::paths(self)),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn strategy(self) -> Strategy {
         match self {
             Target::Cache => Strategy::Dirs(vec![fsx::home_join("Library/Caches")]),
@@ -327,12 +394,14 @@ impl Target {
             | Target::Updates
             | Target::Shaders
             | Target::CrashDumps
+            | Target::SystemPackages
+            | Target::Journal
             | Target::Thumbs => Strategy::Dirs(Vec::new()),
         }
     }
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 enum Strategy {
     /// Empty the contents of these directories; a file goes whole.
     Dirs(Vec<PathBuf>),
@@ -352,7 +421,7 @@ enum Strategy {
 ///
 /// All of it is re-downloadable, and all of it is invisible to `files dev`,
 /// which only ever looks at what sits inside a project.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn package_caches() -> Vec<PathBuf> {
     [
         // JavaScript
@@ -391,7 +460,7 @@ fn package_caches() -> Vec<PathBuf> {
 ///
 /// Tens of gigabytes that nothing else on the machine accounts for — and real
 /// data, so this target is never part of `all`.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn virtual_machines() -> Vec<PathBuf> {
     [
         ".colima",
@@ -409,7 +478,7 @@ pub fn virtual_machines() -> Vec<PathBuf> {
 
 /// Caches that sandboxed applications keep inside their own container, out of
 /// reach of the plain `~/Library/Caches` sweep.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn container_caches() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for root in ["Library/Containers", "Library/Group Containers"] {
@@ -485,7 +554,7 @@ pub fn chromium_caches(root: &Path, depth: usize, skip: &Path, found: &mut Vec<P
 
 /// User trash plus the trash of every mounted volume — the current user's own,
 /// never the other accounts' on that volume.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn all_trashes() -> Vec<PathBuf> {
     let mut dirs = vec![fsx::home_join(".Trash")];
     let uid = fsx::uid();
@@ -595,11 +664,15 @@ pub fn measure(target: Target, min_age_days: u64) -> Measure {
                     if cfg!(windows) {
                         d.try_exists().unwrap_or(true)
                     } else {
-                        d.is_dir()
+                        d.is_dir() || cfg!(target_os = "linux") && d.is_file()
                     }
                 })
                 .collect();
             if existing.is_empty() {
+                #[cfg(target_os = "linux")]
+                if let Some(reason) = super::linux::unavailable(target) {
+                    return Measure::unavailable(target, reason);
+                }
                 return Measure::unavailable(target, "directory not found");
             }
 
@@ -677,6 +750,14 @@ pub fn running_conflicts(targets: &[Target]) -> Vec<String> {
         return Vec::new();
     }
 
+    names_with_cache()
+}
+
+#[cfg(target_os = "linux")]
+use super::linux::running_conflicts as names_with_cache;
+
+#[cfg(not(target_os = "linux"))]
+fn names_with_cache() -> Vec<String> {
     let snapshot = super::ram::snapshot(false);
     let mut names = Vec::new();
 
@@ -735,7 +816,7 @@ impl Cleaned {
         self.freed + self.trashed
     }
 
-    fn skipped(target: Target, reason: impl Into<String>) -> Self {
+    pub(super) fn skipped(target: Target, reason: impl Into<String>) -> Self {
         Self {
             target,
             label: target.label(),
@@ -755,6 +836,10 @@ impl Cleaned {
 pub fn clean(target: Target, ctx: &Ctx, known: &super::sizes::Sizes) -> Cleaned {
     if cfg!(windows) {
         return Cleaned::skipped(target, "detox only reads on Windows for now");
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(target, Target::SystemPackages | Target::Journal) {
+        return super::linux::clean_system(target, ctx, &measure(target, 0));
     }
     // Some targets can only ever be purged, whatever the user asked for.
     let policy = if target.always_purges() {
@@ -908,7 +993,10 @@ fn clean_dirs(
     ctx: &Ctx,
     known: &super::sizes::Sizes,
 ) -> Cleaned {
-    let existing: Vec<&PathBuf> = dirs.iter().filter(|d| d.is_dir()).collect();
+    let existing: Vec<&PathBuf> = dirs
+        .iter()
+        .filter(|d| d.is_dir() || cfg!(target_os = "linux") && d.is_file())
+        .collect();
     if existing.is_empty() {
         return Cleaned::skipped(target, "directory not found");
     }
@@ -1093,7 +1181,7 @@ mod tests {
         assert!(!Target::DEFAULT.contains(&Target::XcodeArchives));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn release_archives_are_not_filed_with_the_build_cache() {
         // They used to ride along inside `xcode`, which `all` sweeps and
@@ -1111,7 +1199,7 @@ mod tests {
     }
 
     /// The directories a `Dirs` target would act on.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     fn dirs_of(target: Target) -> Vec<PathBuf> {
         match target.strategy() {
             Strategy::Dirs(dirs) => dirs,
@@ -1144,7 +1232,7 @@ mod tests {
         assert!(!Target::Cache.always_purges());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn volume_trashes_belong_to_the_current_user() {
         // Never the whole `.Trashes`, which holds every account's deletions.

@@ -8,7 +8,7 @@
 //! keys. The right pane is a list or a treemap (Ctrl-T) of the same rows.
 
 use std::collections::HashMap;
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::format;
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 use crate::sys::cmd;
 use crate::sys::fsx::{self, Disposal};
 use crate::sys::machine::Disk;
@@ -201,6 +201,9 @@ pub fn storage(ctx: &Ctx) -> bool {
 
     let mut app = App {
         ctx,
+        #[cfg(target_os = "linux")]
+        disk: Disk::whole().or_else(Disk::main),
+        #[cfg(not(target_os = "linux"))]
         disk: Disk::main(),
         cats,
         cat: 0,
@@ -913,7 +916,9 @@ impl App<'_> {
         if let Some((path, _)) = self.selected() {
             #[cfg(windows)]
             let shown = crate::sys::win::reveal(&path);
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
+            let shown = crate::sys::linux::reveal(&path);
+            #[cfg(target_os = "macos")]
             let shown = cmd::run("open", &[OsStr::new("-R"), path.as_os_str()]);
             if let Err(err) = shown {
                 self.status = Some(err);
@@ -980,6 +985,9 @@ impl App<'_> {
         } else if removal.removed > 0 {
             let journal = match journal::record("storage", Disposal::Trash, &removal) {
                 Ok(_) => "detox undo puts it back",
+                Err(_) if cfg!(target_os = "linux") => {
+                    "not journaled, restore it from your file manager"
+                }
                 Err(_) => "not journaled, restore it from the Finder",
             };
             let trash = self.cats.iter().position(|c| c.name == "Trash");
@@ -1591,7 +1599,15 @@ impl App<'_> {
             if cfg!(windows) {
                 keys.push(("^O", "Explorer"));
             } else {
-                keys.extend([("^O", "Finder"), ("^D", "trash")]);
+                keys.extend([(
+                    "^O",
+                    if cfg!(target_os = "linux") {
+                        "show folder"
+                    } else {
+                        "Finder"
+                    },
+                )]);
+                keys.push(("^D", "trash"));
             }
             keys.push(("esc", "quit"));
             Line::from(self.theme.keys(&keys))

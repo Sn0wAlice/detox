@@ -164,6 +164,7 @@ fn civil(epoch: u64) -> (i64, u32, u32, u32, u32, u32) {
 }
 
 /// Seconds since the epoch for a UTC civil date — the inverse of `civil`.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn epoch_from_civil(year: i64, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> u64 {
     let year = year - i64::from(month <= 2);
     let era = if year >= 0 { year } else { year - 399 } / 400;
@@ -179,6 +180,7 @@ fn epoch_from_civil(year: i64, month: u32, day: u32, hour: u32, minute: u32, sec
 }
 
 /// Parses the timestamp Spotlight prints: `2026-03-14 09:12:33 +0000`.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn parse_spotlight_date(raw: &str) -> Option<u64> {
     let raw = raw.trim();
     if raw.is_empty() || raw == "(null)" {

@@ -7,7 +7,11 @@ use super::*;
 /// Takes a snapshot while showing a spinner, since it takes about a second.
 pub(super) fn memory_snapshot(ctx: &Ctx, include_system: bool) -> ram::Snapshot {
     let mut progress = ctx.printer.spinner("Reading processes");
-    progress.tick("ps, top, launchd");
+    progress.tick(if cfg!(target_os = "linux") {
+        "/proc"
+    } else {
+        "ps, top, launchd"
+    });
     let snapshot = ram::snapshot(include_system);
     progress.finish();
     snapshot
@@ -68,7 +72,11 @@ pub(super) fn memory(ctx: &Ctx, top: usize, all: bool, detail: bool, min: u64) -
         if all {
             "All processes"
         } else {
-            "Processes outside macOS"
+            if cfg!(target_os = "linux") {
+                "Applications"
+            } else {
+                "Processes outside macOS"
+            }
         },
         groups.len(),
         format::size(groups.iter().map(|group| group.bytes).sum::<u64>())
@@ -121,8 +129,13 @@ pub(super) fn memory(ctx: &Ctx, top: usize, all: bool, detail: bool, min: u64) -
     if snapshot.hidden_groups > 0 {
         p.info("");
         p.info(p.dim(&format!(
-            "  {} macOS/Apple component(s) hidden ({}) — see --all",
+            "  {} {} component(s) hidden ({}) — see --all",
             snapshot.hidden_groups,
+            if cfg!(target_os = "linux") {
+                "system and session"
+            } else {
+                "macOS/Apple"
+            },
             format::size(snapshot.hidden_bytes)
         )));
     }
@@ -131,9 +144,11 @@ pub(super) fn memory(ctx: &Ctx, top: usize, all: bool, detail: bool, min: u64) -
     p.info(p.dim("  detox inspect <number|name>   detail the processes of one application"));
     p.info(p.dim("  detox kill <number|name>      stop every process of one application"));
     if shown.iter().any(|group| group.autostart) {
-        p.info(p.dim(
-            "  \"starts at login\" = launched by a launchd agent; detox agents disable <label>",
-        ));
+        p.info(p.dim(if cfg!(target_os = "linux") {
+            "  \"starts at login\" = started by a systemd unit; detox agents disable <unit>"
+        } else {
+            "  \"starts at login\" = launched by a launchd agent; detox agents disable <label>"
+        }));
     }
 
     ram::remember(shown);
@@ -222,7 +237,14 @@ pub(super) fn inspect(ctx: &Ctx, raw_query: &str, short: bool) -> bool {
         p.field("Starts at login", group.agents.join(", "));
     }
     if group.system {
-        p.field("Origin", "macOS / Apple component");
+        p.field(
+            "Origin",
+            if cfg!(target_os = "linux") {
+                "system or session component"
+            } else {
+                "macOS / Apple component"
+            },
+        );
     }
 
     p.info("");
@@ -326,8 +348,9 @@ pub(super) fn kill(ctx: &Ctx, query: &str, force: bool, allow_system: bool) -> b
 
     if group.system && !allow_system {
         p.error(format!(
-            "{} is a macOS component — pass --system to stop it anyway.",
-            group.name
+            "{} is a {} component — pass --system to stop it anyway.",
+            group.name,
+            crate::sys::OS
         ));
         return false;
     }

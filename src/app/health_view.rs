@@ -40,6 +40,9 @@ pub(super) fn doctor(ctx: &Ctx, fix: bool) -> bool {
         p.info(p.dim("  detox watch on   be told before it gets bad"));
     }
 
+    if fix && cfg!(target_os = "linux") {
+        p.info("Nothing to open on Linux: the commands above are the fixes.");
+    }
     if fix && !fsx::has_full_disk_access() {
         match health::open_full_disk_access() {
             Ok(()) => p.info(
@@ -91,12 +94,15 @@ pub(super) fn render_vitals(p: &Printer, machine: &Machine) {
         p.field(
             "Battery",
             format!(
-                "{}% charged{} — health {}%, {} of {} cycles",
+                "{}% charged{} — health {}%, {}",
                 battery.charge_percent,
                 if battery.plugged { ", plugged in" } else { "" },
                 battery.health_percent,
-                battery.cycles,
-                battery.design_cycles
+                if battery.design_cycles == 0 {
+                    battery.cycles_label()
+                } else {
+                    format!("{} of {} cycles", battery.cycles, battery.design_cycles)
+                }
             ),
         );
     }
@@ -111,6 +117,10 @@ pub(super) fn quit_apps(ctx: &Ctx) -> bool {
         .filter(|g| !g.processes.iter().any(|p| ancestors.contains(&p.pid)))
         // Root daemons and network extensions are not apps one "quits".
         .filter(|g| {
+            // Not every way into a Linux session sets `USER`.
+            #[cfg(target_os = "linux")]
+            let me = crate::task::linux_proc::me();
+            #[cfg(not(target_os = "linux"))]
             let me = std::env::var("USER").unwrap_or_default();
             g.processes.iter().all(|p| p.user == me)
         })

@@ -2,6 +2,8 @@
 //! and raises a macOS notification when it is about to suffer — disk nearly
 //! full, memory pressure high, swap full.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use std::path::PathBuf;
 
 use super::health::{self, Level};
@@ -15,6 +17,10 @@ const EVERY: u32 = 900;
 /// The same alert is not repeated within this many seconds.
 const QUIET_FOR: u64 = 2 * 3600;
 
+#[cfg(target_os = "linux")]
+pub use super::systemd::watch_path as plist_path;
+
+#[cfg(not(target_os = "linux"))]
 pub fn plist_path() -> PathBuf {
     fsx::home_join(&format!("Library/LaunchAgents/{LABEL}.plist"))
 }
@@ -30,7 +36,13 @@ pub fn installed() -> bool {
     plist_path().exists()
 }
 
+#[cfg(target_os = "linux")]
+pub fn set(on: bool, dry_run: bool) -> Outcome {
+    super::systemd::watch(on, EVERY / 60, dry_run)
+}
+
 /// Installs (`on`) or removes the agent.
+#[cfg(not(target_os = "linux"))]
 pub fn set(on: bool, dry_run: bool) -> Outcome {
     let path = plist_path();
     let shown = format::tilde(&path);
@@ -122,6 +134,12 @@ pub fn check() {
         Some(fix) => format!("{} — {fix}", worst.text),
         None => worst.text.clone(),
     };
+    if cfg!(target_os = "linux") {
+        if let Err(err) = cmd::run("notify-send", &["--app-name=detox", "detox", &body]) {
+            eprintln!("notify-send: {err}");
+        }
+        return;
+    }
     let script = format!(
         "display notification \"{}\" with title \"detox\"",
         body.replace(['"', '\\'], "")

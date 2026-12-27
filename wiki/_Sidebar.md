@@ -14,6 +14,7 @@
 **Machine**
 - [Memory](Memory.md)
 - [Startup and scheduling](Startup-and-scheduling.md)
+- [Linux](Linux.md)
 - [Windows](Windows.md)
 
 **Reference**

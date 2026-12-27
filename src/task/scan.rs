@@ -1,5 +1,7 @@
 //! Disk inventory: applications and large files.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,10 +44,25 @@ pub enum Evidence {
     Install,
 }
 
+#[cfg(target_os = "linux")]
+pub use super::linux_apps::{
+    installed as application_bundles, measure as measure_application, name as app_name,
+};
+
+/// Name an application goes by.
+#[cfg(not(target_os = "linux"))]
+pub fn app_name(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string()
+}
+
 /// Installed application bundles, unmeasured.
 ///
 /// Sizing is the slow part, so it is left to the caller: it can report
 /// progress while walking this list.
+#[cfg(not(target_os = "linux"))]
 pub fn application_bundles() -> Vec<PathBuf> {
     let roots = [
         PathBuf::from("/Applications"),
@@ -70,13 +87,10 @@ pub fn application_bundles() -> Vec<PathBuf> {
 }
 
 /// Measures one application bundle.
+#[cfg(not(target_os = "linux"))]
 pub fn measure_application(path: &Path) -> Entry {
     Entry {
-        name: path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string(),
+        name: app_name(path),
         bytes: fsx::size_of(path),
         path: path.to_path_buf(),
         unused_days: None,
@@ -132,6 +146,17 @@ pub fn large_files(
 /// One `mdls` for every path: each call costs about 60 ms of Spotlight
 /// start-up, which a list of applications paid once per entry.
 pub fn days_since_used(paths: &[PathBuf]) -> Vec<Option<u64>> {
+    #[cfg(target_os = "linux")]
+    return paths
+        .iter()
+        .map(|path| super::linux_apps::days_since_used(path))
+        .collect();
+    #[cfg(not(target_os = "linux"))]
+    days_by_spotlight(paths)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn days_by_spotlight(paths: &[PathBuf]) -> Vec<Option<u64>> {
     let now = format::epoch_now();
     let mut days = Vec::with_capacity(paths.len());
 
@@ -174,6 +199,14 @@ pub fn days_since_used(paths: &[PathBuf]) -> Vec<Option<u64>> {
 ///
 /// `launch` is what [`days_since_used`] said for it.
 pub fn application_last_use(bundle: &Path, launch: Option<u64>) -> (u64, Evidence) {
+    // Linux remembers no launch: what `launch` says is when the file came.
+    #[cfg(target_os = "linux")]
+    return resolve(
+        None,
+        || super::linux_apps::days_since_traces(bundle),
+        || launch.unwrap_or(0),
+    );
+    #[cfg(not(target_os = "linux"))]
     resolve(
         launch,
         || days_since_traces(bundle),

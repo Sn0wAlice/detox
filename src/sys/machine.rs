@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+#[cfg(not(target_os = "linux"))]
 use super::cmd;
 #[cfg(windows)]
 use super::win;
@@ -36,7 +37,7 @@ pub enum Pressure {
 }
 
 impl Pressure {
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     pub fn collect() -> Self {
         match cmd::sysctl("kern.memorystatus_vm_pressure_level").as_deref() {
             Some("1") => Self::Normal,
@@ -49,6 +50,8 @@ impl Pressure {
     pub fn label(self) -> &'static str {
         match self {
             Self::Normal => "normal",
+            Self::Warn if cfg!(target_os = "linux") => "high — programs wait for memory",
+            Self::Critical if cfg!(target_os = "linux") => "critical — everything is stalling",
             Self::Warn => "warning — macOS is compressing and swapping",
             Self::Critical => "critical — apps are being frozen",
             Self::Unknown => "unknown",
@@ -67,6 +70,17 @@ pub struct Battery {
     pub plugged: bool,
 }
 
+impl Battery {
+    /// How many times it was charged, where the machine counts them.
+    pub fn cycles_label(&self) -> String {
+        match self.cycles {
+            0 if cfg!(target_os = "linux") => "cycles not counted".to_string(),
+            cycles => format!("{cycles} cycles"),
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 impl Battery {
     pub fn collect() -> Option<Self> {
         let out = cmd::run("ioreg", &["-rn", "AppleSmartBattery"]).ok()?;
@@ -111,6 +125,7 @@ pub struct Swap {
     pub used: u64,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Swap {
     #[cfg(windows)]
     pub fn collect() -> Self {
@@ -140,7 +155,7 @@ impl Swap {
 }
 
 /// Parses a `vm.swapusage` size: `4096.00M`, `1.50G`.
-#[cfg(any(not(windows), test))]
+#[cfg(any(target_os = "macos", test))]
 fn parse_swap_size(input: &str) -> Option<u64> {
     let split = input.find(|c: char| !c.is_ascii_digit() && c != '.')?;
     let (number, unit) = input.split_at(split);
@@ -169,16 +184,13 @@ impl Machine {
     /// Gathers everything that is available.
     pub fn collect() -> Self {
         let (os, build) = os_version();
+        let (cpu, cores) = cpu();
         Self {
             os,
             build,
-            host: cmd::run("scutil", &["--get", "ComputerName"])
-                .map(|o| o.stdout)
-                .unwrap_or_default(),
-            cpu: cmd::sysctl("machdep.cpu.brand_string").unwrap_or_default(),
-            cores: cmd::sysctl("hw.ncpu")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
+            host: host(),
+            cpu,
+            cores,
             memory: Memory::collect(),
             swap: Swap::collect(),
             disk: Disk::main(),
@@ -189,7 +201,46 @@ impl Machine {
     }
 }
 
+#[cfg(target_os = "linux")]
+use super::linux::{cpu, os_version};
+
+#[cfg(target_os = "linux")]
+fn host() -> String {
+    super::linux::read("/proc/sys/kernel/hostname")
+}
+
+#[cfg(target_os = "linux")]
+fn uptime_days() -> u64 {
+    super::linux::uptime() as u64 / 86_400
+}
+
+#[cfg(target_os = "linux")]
+fn uptime() -> String {
+    let minutes = super::linux::uptime() as u64 / 60;
+    let clock = format!("{}:{:02}", minutes / 60 % 24, minutes % 60);
+    match minutes / 1440 {
+        0 => clock,
+        days => format!("{days} days, {clock}"),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn host() -> String {
+    cmd::run("scutil", &["--get", "ComputerName"])
+        .map(|o| o.stdout)
+        .unwrap_or_default()
+}
+
+/// Processor name and number of cores.
+#[cfg(not(target_os = "linux"))]
+fn cpu() -> (String, u32) {
+    let cores = cmd::sysctl("hw.ncpu").and_then(|v| v.parse().ok());
+    let name = cmd::sysctl("machdep.cpu.brand_string").unwrap_or_default();
+    (name, cores.unwrap_or(0))
+}
+
 /// macOS name + version, and build number.
+#[cfg(not(target_os = "linux"))]
 fn os_version() -> (String, String) {
     let Ok(output) = cmd::run("sw_vers", &[] as &[&str]) else {
         return (String::new(), String::new());
@@ -212,6 +263,7 @@ fn os_version() -> (String, String) {
     (format!("{name} {version}").trim().to_string(), build)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn uptime_days() -> u64 {
     // `{ sec = 1794776939, usec = 255056 } Sun Nov 15 …`
     cmd::sysctl("kern.boottime")
@@ -228,6 +280,7 @@ fn uptime_days() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn uptime() -> String {
     let Ok(output) = cmd::run("uptime", &[] as &[&str]) else {
         return String::new();
@@ -249,6 +302,7 @@ fn uptime() -> String {
         .unwrap_or_default()
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Memory {
     #[cfg(windows)]
     pub fn collect() -> Self {
@@ -309,9 +363,15 @@ impl Memory {
 /// Read again after a cleanup, it is the only honest answer to "did that
 /// actually give me anything back?".
 pub fn free_space(mount: &str) -> Option<u64> {
+    // `/home` is often a disk of its own.
+    #[cfg(target_os = "linux")]
+    let home = super::fsx::home_join(mount.trim_start_matches('/'));
+    #[cfg(target_os = "linux")]
+    let mount = &home.to_string_lossy();
     Disk::collect(mount).map(|disk| disk.free)
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Disk {
     /// The disk your files live on.
     pub fn main() -> Option<Self> {

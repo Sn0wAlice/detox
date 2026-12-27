@@ -2,8 +2,11 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
+use std::path::Path;
+use std::path::PathBuf;
 
+#[cfg(not(target_os = "linux"))]
 use crate::sys::fsx::home_join;
 
 /// A family of folders the user thinks of as one thing.
@@ -12,13 +15,15 @@ pub struct Category {
     pub roots: Vec<PathBuf>,
 }
 
+#[cfg(target_os = "linux")]
+pub use super::linux::{categories, keep};
 #[cfg(windows)]
 pub use super::windows::categories;
 
 /// Every category, in display order. One may hold the folder of another
 /// (`Home folder` holds them all): the most precise keeps it, see `children`,
 /// so the totals add up. What none of them can see is the rest of the disk.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn categories() -> Vec<Category> {
     let home = |paths: &[&str]| -> Vec<PathBuf> { paths.iter().map(|p| home_join(p)).collect() };
     let at = |paths: &[&str]| -> Vec<PathBuf> { paths.iter().map(PathBuf::from).collect() };
@@ -101,6 +106,7 @@ pub fn categories() -> Vec<Category> {
 
 /// Why something listed here must not be moved to the trash, if so. The view
 /// shows the whole disk; what it offers to remove stays the user's own files.
+#[cfg(not(target_os = "linux"))]
 pub fn keep(path: &Path) -> Option<&'static str> {
     let Ok(inside) = path.strip_prefix(home_join("")) else {
         let removable = ["/Applications", "/private/tmp"];
@@ -119,7 +125,10 @@ pub fn keep(path: &Path) -> Option<&'static str> {
 
 /// The folders that are a category's own.
 pub fn claimed() -> Vec<PathBuf> {
-    categories().into_iter().flat_map(|c| c.roots).collect()
+    let roots = categories().into_iter().flat_map(|c| c.roots);
+    #[cfg(target_os = "linux")]
+    let roots = roots.chain(super::linux::hidden());
+    roots.collect()
 }
 
 /// One entry directly inside a listed folder.
@@ -147,6 +156,10 @@ pub fn children(roots: &[PathBuf], claimed: &[PathBuf]) -> (Vec<Child>, usize) {
                         continue;
                     }
                     let dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                    #[cfg(target_os = "linux")]
+                    if dir && crate::sys::linux::is_foreign(&path) {
+                        continue;
+                    }
                     if dir && claimed.iter().any(|c| c.starts_with(&path) && c.exists()) {
                         pile.push(path);
                     } else {
@@ -245,7 +258,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn only_the_users_own_files_can_go_to_the_trash() {
         for path in [

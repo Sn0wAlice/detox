@@ -7,6 +7,12 @@ pub mod dev;
 pub mod docker;
 pub mod health;
 pub mod journal;
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "linux")]
+pub mod linux_apps;
+#[cfg(target_os = "linux")]
+pub mod linux_proc;
 pub mod login;
 pub mod maintenance;
 pub mod orphans;
@@ -15,6 +21,8 @@ pub mod scan;
 pub mod schedule;
 pub mod sizes;
 pub mod storage;
+#[cfg(target_os = "linux")]
+pub mod systemd;
 pub mod watch;
 #[cfg(windows)]
 pub mod windows;

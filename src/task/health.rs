@@ -46,8 +46,9 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
             found.push(finding(
                 Level::Bad,
                 format!(
-                    "only {} free on disk: macOS slows down and updates fail",
-                    format::size(disk.free)
+                    "only {} free on disk: {} slows down and updates fail",
+                    format::size(disk.free),
+                    crate::sys::OS
                 ),
                 Some("detox clean"),
             ));
@@ -63,12 +64,20 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
     match machine.memory.pressure {
         Pressure::Critical => found.push(finding(
             Level::Bad,
-            "memory pressure is critical: apps are being frozen",
+            if cfg!(target_os = "linux") {
+                "memory pressure is critical: apps stall, and may be killed"
+            } else {
+                "memory pressure is critical: apps are being frozen"
+            },
             Some("detox ram --quit"),
         )),
         Pressure::Warn => found.push(finding(
             Level::Warn,
-            "memory pressure is high: macOS is compressing and swapping",
+            if cfg!(target_os = "linux") {
+                "memory pressure is high: programs wait for memory"
+            } else {
+                "memory pressure is high: macOS is compressing and swapping"
+            },
             Some("detox ram --quit"),
         )),
         _ => {}
@@ -96,7 +105,11 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
                 machine.uptime_days,
                 format::size(swap.used)
             ),
-            Some("Apple menu › Restart"),
+            Some(if cfg!(target_os = "linux") {
+                "sudo reboot"
+            } else {
+                "Apple menu › Restart"
+            }),
         ));
     }
 
@@ -155,14 +168,20 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
         ));
     }
 
+    #[cfg(target_os = "linux")]
+    for (what, command) in super::linux::system_leftovers() {
+        found.push(finding(Level::Info, what, Some(&command)));
+    }
+
     if let Some(battery) = &machine.battery
         && battery.health_percent < 80
     {
         found.push(finding(
             Level::Warn,
             format!(
-                "battery at {}% of its design capacity ({} cycles): service is recommended",
-                battery.health_percent, battery.cycles
+                "battery at {}% of its design capacity ({}): service is recommended",
+                battery.health_percent,
+                battery.cycles_label()
             ),
             None,
         ));

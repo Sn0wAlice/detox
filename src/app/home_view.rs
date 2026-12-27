@@ -81,7 +81,7 @@ const TASKS: &[Task] = &[
     task(SPACE, "Storage", "What fills the disk: browse it.", &["storage"], Panel::None),
 ];
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[rustfmt::skip]
 const TASKS: &[Task] = &[
     task(NOW, "Doctor", "What is wrong right now, and the fix for each.", &["doctor"], Panel::Findings),
@@ -111,6 +111,34 @@ const TASKS: &[Task] = &[
     task(SYSTEM, "Exclude builds", "Keep target, node_modules… out of Time Machine.", &["sys", "exclude-builds"], Panel::None),
     task(SYSTEM, "Prune simulators", "Devices whose runtime is gone.", &["sys", "simulators"], Panel::None),
     task(SYSTEM, "macOS updates", "List them, install nothing.", &["sys", "updates"], Panel::None),
+];
+
+#[cfg(target_os = "linux")]
+#[rustfmt::skip]
+const TASKS: &[Task] = &[
+    task(NOW, "Doctor", "What is wrong right now, and the fix for each.", &["doctor"], Panel::Findings),
+    task(NOW, "Live view", "Memory and CPU by application, as they move.", &["top"], Panel::Apps),
+    task(NOW, "Quit apps", "Tick the memory hogs: they get to save first.", &["ram", "--quit"], Panel::Apps),
+    task(NOW, "Developer tools", "Language servers and dev servers left running.", &["ram", "--dev"], Panel::DevTools),
+    task(NOW, "Memory", "What is using the RAM, as a report.", &["ram"], Panel::Apps),
+    task(NOW, "Overview", "Disk, memory, and what can be reclaimed.", &["info"], Panel::None),
+    task(SPACE, "Clean", "Pick the targets to clean.", &["clean"], Panel::Targets),
+    task(SPACE, "Storage", "What fills the disk: browse it, trash what you pick.", &["storage"], Panel::None),
+    task(SPACE, "Scan", "Measure every target, delete nothing.", &["scan", "all"], Panel::Targets),
+    task(SPACE, "Build residue", "node_modules, target/, .venv… per project.", &["files", "clean"], Panel::None),
+    task(SPACE, "Old downloads", "Installers nobody opened in 6 months.", &["files", "downloads", "--clean"], Panel::None),
+    task(SPACE, "Large files", "The biggest files in your home.", &["files", "large"], Panel::None),
+    task(SPACE, "Applications", "Installed applications, by size.", &["apps"], Panel::None),
+    task(SPACE, "App leftovers", "Data of Flatpak and Snap applications that are gone.", &["orphans", "--clean"], Panel::None),
+    task(BACK, "History", "What detox did, and when.", &["history"], Panel::Runs),
+    task(BACK, "Undo", "Put back what the last run moved to the trash.", &["undo"], Panel::Runs),
+    task(STARTUP, "Login items", "Applications that open with your session.", &["agents", "login"], Panel::None),
+    task(STARTUP, "Disable agents", "Stop systemd units you added from starting.", &["agents", "disable"], Panel::None),
+    task(STARTUP, "Enable agents", "Let them start again.", &["agents", "enable"], Panel::None),
+    task(STARTUP, "Watchdog", "A notification before the disk or memory runs out.", &["watch"], Panel::Watchdog),
+    task(SYSTEM, "Flush DNS cache", "Forget resolved names. Asks for sudo.", &["sys", "dns"], Panel::None),
+    task(SYSTEM, "Free memory", "Drop the files kept in memory. Asks for sudo.", &["sys", "memory"], Panel::None),
+    task(SYSTEM, "Updates", "List them, install nothing.", &["sys", "updates"], Panel::None),
 ];
 
 enum Msg {

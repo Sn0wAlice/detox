@@ -4,6 +4,15 @@ use super::*;
 
 // ── agents ──────────────────────────────────────────────────────────────────
 
+fn state(agent: &Agent) -> &'static str {
+    match agent.loaded {
+        true if cfg!(target_os = "linux") => "enabled",
+        false if cfg!(target_os = "linux") => "not enabled",
+        true => "loaded",
+        false => "not loaded",
+    }
+}
+
 pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope>) -> bool {
     let all = agents::collect();
     let selected: Vec<&Agent> = all
@@ -18,6 +27,13 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
     }
 
     let p = &ctx.printer;
+    #[cfg(target_os = "linux")]
+    if !crate::task::systemd::booted() {
+        p.warn(format!(
+            "{}: units are listed, nothing starts them",
+            crate::task::systemd::ABSENT
+        ));
+    }
     for scope in Scope::ALL {
         let group: Vec<&&Agent> = selected
             .iter()
@@ -28,8 +44,12 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
         }
         p.heading(scope.label());
         for agent in group {
-            let origin = if agent.apple { "Apple" } else { "third-party" };
-            let state = if agent.loaded { "loaded" } else { "not loaded" };
+            let origin = if agent.apple {
+                agents::VENDOR
+            } else {
+                "third-party"
+            };
+            let state = state(agent);
             p.info(format!(
                 "  {:<52} {}",
                 agent.label,
@@ -51,12 +71,24 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
     // Apple's own live under /System, which is not read: saying "0 Apple"
     // would suggest there are none.
     p.info(if apple > 0 {
-        format!("  {third_party} third-party agent(s), {apple} Apple")
+        format!(
+            "  {third_party} third-party agent(s), {apple} {}",
+            agents::VENDOR
+        )
+    } else if cfg!(target_os = "linux") {
+        format!("  {third_party} third-party agent(s)")
     } else {
         format!("  {third_party} third-party agent(s) — Apple's own, under /System, are not listed")
     });
     if !third_party_only && apple > 0 {
-        p.info(p.dim("  detox agents list --third-party   hide Apple's own"));
+        p.info(p.dim(&format!(
+            "  detox agents list --third-party   hide {}",
+            if cfg!(target_os = "linux") {
+                "those of packages"
+            } else {
+                "Apple's own"
+            }
+        )));
     }
     if third_party > 0 {
         p.info(p.dim("  detox agents disable <LABEL>      stops one from starting (undo: enable)"));
@@ -71,8 +103,11 @@ pub(super) fn list_agents(ctx: &Ctx, third_party_only: bool, scope: Option<Scope
 pub(super) fn login_items(ctx: &Ctx, names: &[String]) -> bool {
     let mut items = login::list();
     if items.is_empty() {
-        ctx.printer
-            .skipped("No login items (or System Events could not be asked).");
+        ctx.printer.skipped(if cfg!(target_os = "linux") {
+            "No application is set to open with the session."
+        } else {
+            "No login items (or System Events could not be asked)."
+        });
         return true;
     }
     if names.is_empty() {
@@ -134,7 +169,7 @@ pub(super) fn act_on_agents(ctx: &Ctx, action: Action, selection: Selection) -> 
             Action::Remove => "Agents to remove for good",
         };
         if !pick(ctx, title, &mut picked, false, |agent| {
-            let state = if agent.loaded { "loaded" } else { "not loaded" };
+            let state = state(agent);
             Row::new(
                 &agent.label,
                 format!("{:?} · {state}", agent.scope).to_lowercase(),
@@ -166,9 +201,11 @@ pub(super) fn act_on_agents(ctx: &Ctx, action: Action, selection: Selection) -> 
 
     let apple_count = selected.iter().filter(|agent| agent.apple).count();
     if apple_count > 0 {
-        ctx.printer.warn(format!(
-            "{apple_count} Apple agent(s) skipped: detox never touches system components."
-        ));
+        ctx.printer.warn(if cfg!(target_os = "linux") {
+            format!("{apple_count} unit(s) of packages skipped: systemctl is the one to ask.")
+        } else {
+            format!("{apple_count} Apple agent(s) skipped: detox never touches system components.")
+        });
     }
 
     let verb = match action {

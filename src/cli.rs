@@ -77,46 +77,70 @@ pub struct Options {
 #[value(rename_all = "kebab-case")]
 pub enum TargetArg {
     /// Every target except the iOS simulators, which must be asked for.
+    #[cfg_attr(
+        target_os = "linux",
+        value(help = "Every target, less your data: `trash-all` and `vm` must be asked for")
+    )]
     All,
     /// User caches (`~/Library/Caches`).
     #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(
+        target_os = "linux",
+        value(help = "User caches (`~/.cache`), less those of the package managers")
+    )]
     Cache,
     /// Caches of sandboxed applications (`~/Library/Containers`).
     #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(
+        target_os = "linux",
+        value(help = "Caches of Flatpak and Snap applications")
+    )]
     ContainerCache,
     /// Electron apps and Chrome: Cache, Code Cache, GPUCache… in Application Support.
+    #[cfg_attr(
+        target_os = "linux",
+        value(help = "Electron apps and Chrome: Cache, Code Cache, GPUCache… in `~/.config`")
+    )]
     AppCache,
     /// Global caches of the package managers (npm, cargo, gradle…).
     PkgCache,
     /// User trash (`~/.Trash`).
+    #[cfg_attr(
+        target_os = "linux",
+        value(help = "User trash (`~/.local/share/Trash`)")
+    )]
     Trash,
     /// User trash plus the trash of every mounted volume.
     #[cfg_attr(windows, value(skip))]
     TrashAll,
     /// User logs (`~/Library/Logs`).
+    #[cfg_attr(
+        target_os = "linux",
+        value(help = "User logs (X session, npm, Electron apps)")
+    )]
     Logs,
     /// `.DS_Store` files in the home directory.
-    #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(not(target_os = "macos"), value(skip))]
     DsStore,
     /// Homebrew download cache.
-    #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(not(target_os = "macos"), value(skip))]
     Homebrew,
     /// Docker: unused containers, images and build caches.
     Docker,
     /// Xcode build data: DerivedData, DeviceSupport, simulator caches.
-    #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(not(target_os = "macos"), value(skip))]
     Xcode,
     /// Your projects' build dirs, trimmed: stale artifacts and caches (cargo sweep…).
     #[cfg_attr(windows, value(skip))]
     Code,
     /// Xcode release archives, with the dSYMs of builds you shipped.
-    #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(not(target_os = "macos"), value(skip))]
     XcodeArchives,
     /// iOS simulator devices.
-    #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(not(target_os = "macos"), value(skip))]
     Simulators,
     /// Local backups of iPhones and iPads.
-    #[cfg_attr(windows, value(skip))]
+    #[cfg_attr(not(target_os = "macos"), value(skip))]
     IosBackups,
     /// Virtual machines and container runtimes.
     #[cfg_attr(windows, value(skip))]
@@ -136,6 +160,13 @@ pub enum TargetArg {
     /// Thumbnail and icon caches of Explorer.
     #[cfg_attr(not(windows), value(skip))]
     Thumbs,
+    /// Packages apt, dnf, pacman, zypper or apk downloaded (root).
+    #[cfg_attr(not(target_os = "linux"), value(skip))]
+    #[value(name = "sys-packages")]
+    SystemPackages,
+    /// Files of the systemd journal older than 14 days (root).
+    #[cfg_attr(not(target_os = "linux"), value(skip))]
+    Journal,
 }
 
 impl TargetArg {
@@ -164,6 +195,8 @@ impl TargetArg {
             TargetArg::Shaders => Some(Target::Shaders),
             TargetArg::CrashDumps => Some(Target::CrashDumps),
             TargetArg::Thumbs => Some(Target::Thumbs),
+            TargetArg::SystemPackages => Some(Target::SystemPackages),
+            TargetArg::Journal => Some(Target::Journal),
         }
     }
 
@@ -197,6 +230,10 @@ pub enum Command {
     /// What is wrong with the machine right now, and the command for each.
     Doctor {
         /// Open the Full Disk Access settings when it is missing.
+        #[cfg_attr(
+            target_os = "linux",
+            arg(help = "Nothing to open on Linux: every fix is a command")
+        )]
         #[arg(long)]
         fix: bool,
     },
@@ -260,6 +297,10 @@ pub enum Command {
         top: usize,
 
         /// Include macOS and Apple processes.
+        #[cfg_attr(
+            target_os = "linux",
+            arg(help = "Include the processes of the system and of the session")
+        )]
         #[arg(short, long)]
         all: bool,
 
@@ -302,6 +343,10 @@ pub enum Command {
         force: bool,
 
         /// Allow targeting a macOS component or an Apple application.
+        #[cfg_attr(
+            target_os = "linux",
+            arg(help = "Allow targeting a part of the system or of the session")
+        )]
         #[arg(long)]
         system: bool,
     },
@@ -309,11 +354,19 @@ pub enum Command {
     /// Remove an application and everything it left behind.
     Uninstall {
         /// Application name, as it appears in the Applications folder.
+        #[cfg_attr(
+            target_os = "linux",
+            arg(help = "Application name, as `detox apps` shows it")
+        )]
         #[arg(value_name = "APP", required = true, num_args = 1..)]
         target: Vec<String>,
     },
 
     /// Run a cleanup on its own, through launchd.
+    #[cfg_attr(
+        target_os = "linux",
+        command(about = "Run a cleanup on its own, through a systemd timer")
+    )]
     Schedule {
         /// `daily`, `weekly`, or `off` to remove the schedule.
         /// Leave it out to show what is scheduled.
@@ -336,6 +389,7 @@ pub enum Command {
         clean: bool,
 
         /// Restrict to these bundle identifiers.
+        #[cfg_attr(target_os = "linux", arg(help = "Restrict to these applications"))]
         #[arg(value_name = "BUNDLE_ID")]
         only: Vec<String>,
 
@@ -503,12 +557,20 @@ pub enum AgentCommand {
     },
 
     /// Disable third-party agents (`launchctl unload`, without deleting).
+    #[cfg_attr(
+        target_os = "linux",
+        command(about = "Disable units (`systemctl disable --now`, without deleting)")
+    )]
     Disable {
         #[command(flatten)]
         selection: Selection,
     },
 
     /// Re-enable third-party agents (`launchctl load`).
+    #[cfg_attr(
+        target_os = "linux",
+        command(about = "Enable units again (`systemctl enable --now`)")
+    )]
     Enable {
         #[command(flatten)]
         selection: Selection,
@@ -523,6 +585,10 @@ pub enum AgentCommand {
     /// Stop apps from opening at login (none named: pick from a list).
     Login {
         /// Login item names, as System Settings shows them.
+        #[cfg_attr(
+            target_os = "linux",
+            arg(help = "Names, as `detox agents list` shows them")
+        )]
         #[arg(value_name = "NAME")]
         names: Vec<String>,
     },
@@ -532,10 +598,18 @@ pub enum AgentCommand {
 #[derive(Debug, Args)]
 pub struct Selection {
     /// Labels to act on (e.g. com.docker.helper). None: pick from a list.
+    #[cfg_attr(
+        target_os = "linux",
+        arg(help = "Units to act on (e.g. backup.timer). None: pick from a list")
+    )]
     #[arg(value_name = "LABEL")]
     pub labels: Vec<String>,
 
     /// Every third-party agent. Apple agents are never touched.
+    #[cfg_attr(
+        target_os = "linux",
+        arg(help = "Every unit you or an installer wrote. Those of a package are never touched")
+    )]
     #[arg(long, conflicts_with = "labels")]
     pub all_third_party: bool,
 
@@ -558,16 +632,28 @@ pub enum SysCommand {
     /// Flush the DNS cache (sudo).
     Dns,
     /// Rebuild the Spotlight index (sudo).
+    #[cfg_attr(target_os = "linux", command(hide = true))]
     Spotlight,
     /// Free inactive memory (sudo).
+    #[cfg_attr(
+        target_os = "linux",
+        command(about = "Drop the files kept in memory (sudo)")
+    )]
     Memory,
     /// Purge local Time Machine snapshots.
+    #[cfg_attr(target_os = "linux", command(hide = true))]
     Snapshots,
     /// Delete simulator devices whose runtime is gone.
+    #[cfg_attr(target_os = "linux", command(hide = true))]
     Simulators,
     /// Keep project build dirs out of Time Machine (target, node_modules…).
+    #[cfg_attr(target_os = "linux", command(hide = true))]
     ExcludeBuilds,
     /// List available macOS updates.
+    #[cfg_attr(
+        target_os = "linux",
+        command(about = "List the updates your package manager knows of")
+    )]
     Updates,
 }
 

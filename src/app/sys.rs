@@ -9,6 +9,7 @@ pub(super) fn sys(ctx: &Ctx, command: SysCommand) -> bool {
     let question = match command {
         SysCommand::Dns => "Flush the DNS cache?",
         SysCommand::Spotlight => "Rebuild the Spotlight index?",
+        SysCommand::Memory if cfg!(target_os = "linux") => "Drop the files kept in memory?",
         SysCommand::Memory => "Free inactive memory?",
         SysCommand::Snapshots => "Purge local Time Machine snapshots?",
         SysCommand::Simulators => "Delete every simulator whose runtime is gone?",

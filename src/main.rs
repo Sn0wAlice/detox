@@ -17,8 +17,14 @@ use std::process::ExitCode;
 use clap::Parser;
 
 fn main() -> ExitCode {
-    if cfg!(not(any(target_os = "macos", windows))) {
-        eprintln!("detox only runs on macOS and Windows.");
+    if cfg!(not(any(target_os = "macos", target_os = "linux", windows))) {
+        eprintln!("detox only runs on macOS, Linux and Windows.");
+        return ExitCode::FAILURE;
+    }
+    // Every folder it cleans is found from there: without it they would be
+    // looked for in the current one.
+    if cfg!(target_os = "linux") && !sys::fsx::home().is_absolute() {
+        eprintln!("detox: HOME is not set to a full path.");
         return ExitCode::FAILURE;
     }
     // Asking is what turns colours on in the older Windows console.

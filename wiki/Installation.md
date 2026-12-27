@@ -20,7 +20,7 @@ cargo install --path .
 
 ## From a release
 
-The [releases](https://github.com/Sn0wAlice/detox/releases) hold macOS archives,
+The [releases](https://github.com/Sn0wAlice/detox/releases) hold macOS and Linux archives,
 each with its SHA-256. In a terminal:
 
 ```bash
@@ -31,6 +31,10 @@ shasum -a 256 -c "detox-$V-$A-apple-darwin.tar.gz.sha256"
 tar -xzf "detox-$V-$A-apple-darwin.tar.gz"
 sudo mkdir -p /usr/local/bin && sudo mv detox /usr/local/bin/
 ```
+
+On Linux the archives are named `detox-$V-$A-unknown-linux-musl`, with `A=x86_64`
+or `A=aarch64`, and `sha256sum -c` checks them. They come with the first release
+after 1.2.0, and run on any distribution.
 
 The program is not signed by Apple. Downloaded with a browser instead of `curl`,
 macOS may refuse to open it.

@@ -245,6 +245,10 @@ fn visit(
         if kind.is_symlink() {
             continue;
         }
+        #[cfg(target_os = "linux")]
+        if kind.is_dir() && crate::sys::linux::is_foreign(&entry.path()) {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
         if kind.is_dir() {
             subdirs.push(name.clone());

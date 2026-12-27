@@ -3,6 +3,8 @@
 //! Processes are grouped by parent application: the many helpers of an Electron
 //! app or a browser count as a single line.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -146,7 +148,7 @@ fn resolve_group(process: &Process, processes: &[Process], by_pid: &HashMap<u32,
         return Anchor {
             name,
             bundle: Some(bundle),
-            system: is_system(&process.path),
+            system: of_system(process),
         };
     }
 
@@ -158,7 +160,7 @@ fn resolve_group(process: &Process, processes: &[Process], by_pid: &HashMap<u32,
         };
         let parent = &processes[index];
         if let Some((name, bundle)) = bundle_of(&parent.path) {
-            if !is_system(&parent.path) {
+            if !of_system(parent) {
                 return Anchor {
                     name,
                     bundle: Some(bundle),
@@ -173,11 +175,19 @@ fn resolve_group(process: &Process, processes: &[Process], by_pid: &HashMap<u32,
     Anchor {
         name: process.name.clone(),
         bundle: None,
-        system: is_system(&process.path),
+        system: of_system(process),
     }
 }
 
+#[cfg(target_os = "linux")]
+pub use super::linux_proc::command_lines;
+#[cfg(target_os = "linux")]
+use super::linux_proc::{
+    bundle_of, is_alive, is_system as of_system, running as running_processes, signal as send,
+};
+
 /// Outermost `.app` bundle of the path, and its name.
+#[cfg(not(target_os = "linux"))]
 fn bundle_of(path: &str) -> Option<(String, PathBuf)> {
     let mut bundle = PathBuf::new();
     for component in Path::new(path).components() {
@@ -210,7 +220,13 @@ fn is_system(path: &str) -> bool {
             .any(|prefix| path.starts_with(prefix))
 }
 
+#[cfg(not(target_os = "linux"))]
+fn of_system(process: &Process) -> bool {
+    is_system(&process.path)
+}
+
 /// Lists processes with their memory footprint.
+#[cfg(not(target_os = "linux"))]
 fn running_processes() -> Vec<Process> {
     let (listing, footprints) = std::thread::scope(|scope| {
         let footprints = scope.spawn(footprints);
@@ -305,6 +321,10 @@ fn parse_top_size(input: &str) -> Option<u64> {
 
 /// Percentage of free memory according to `memory_pressure`.
 fn free_percent() -> Option<u8> {
+    // Linux says it in the memory figures already.
+    if cfg!(target_os = "linux") {
+        return None;
+    }
     let output = cmd::run("memory_pressure", &["-Q"]).ok()?;
     output
         .stdout
@@ -344,6 +364,7 @@ fn autostart_groups() -> HashMap<String, Vec<String>> {
 /// Full command lines, per PID.
 ///
 /// Kept apart from the main listing: only `inspect` needs it.
+#[cfg(not(target_os = "linux"))]
 pub fn command_lines() -> HashMap<u32, String> {
     let Ok(output) = cmd::run("ps", &["-axwwo", "pid=,args="]) else {
         return HashMap::new();
@@ -386,7 +407,11 @@ pub fn tree(group: &Group) -> (Vec<&Process>, HashMap<u32, Vec<&Process>>) {
     (roots, children)
 }
 
+#[cfg(target_os = "linux")]
+use super::systemd::program as agent_program;
+
 /// Executable started by an agent, read from its `.plist` file.
+#[cfg(not(target_os = "linux"))]
 fn agent_program(plist: &Path) -> Option<String> {
     let args = [
         std::ffi::OsStr::new("-convert"),
@@ -495,7 +520,8 @@ fn matches_words(name: &str, query: &str) -> bool {
 
 /// File where `ram` records the list it printed, so that `kill 3` works.
 fn state_path() -> PathBuf {
-    std::env::temp_dir().join("detox-ram.json")
+    // Out of `/tmp` on Linux: somebody else could choose there what `kill 3` stops.
+    super::sizes::state_dir().join("detox-ram.json")
 }
 
 /// Remembers the groups that were displayed, in order.
@@ -562,7 +588,7 @@ pub fn kill(group: &Group, force: bool, dry_run: bool) -> Killed {
             continue;
         }
 
-        match cmd::run("kill", &[signal, &process.pid.to_string()]) {
+        match send(signal, process.pid) {
             Ok(_) => report.terminated.push(process.pid),
             // A child already gone with its parent is not an error.
             Err(err) if err.contains("No such process") => report.terminated.push(process.pid),
@@ -702,10 +728,16 @@ pub fn stop(pid: u32, dry_run: bool) -> Result<(), String> {
     if dry_run {
         return Ok(());
     }
-    cmd::run("kill", &["-TERM", &pid.to_string()]).map(|_| ())
+    send("-TERM", pid)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn send(signal: &str, pid: u32) -> Result<(), String> {
+    cmd::run("kill", &[signal, &pid.to_string()]).map(|_| ())
 }
 
 /// True when the process still exists.
+#[cfg(not(target_os = "linux"))]
 fn is_alive(pid: u32) -> bool {
     cmd::run("kill", &["-0", &pid.to_string()]).is_ok()
 }
@@ -733,6 +765,7 @@ pub fn own_ancestors(groups: &[Group]) -> HashSet<u32> {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn finds_outermost_bundle() {
         let path = "/Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper";
@@ -741,6 +774,7 @@ mod tests {
         assert_eq!(bundle, PathBuf::from("/Applications/Claude.app"));
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn plain_binaries_have_no_bundle() {
         assert!(bundle_of("/opt/homebrew/bin/node").is_none());

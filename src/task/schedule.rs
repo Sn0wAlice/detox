@@ -7,6 +7,8 @@
 //! gets a chance to protect anything. That is why only targets that cost
 //! nothing to lose can be scheduled, and why `--purge` cannot be.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -32,7 +34,11 @@ pub enum Cadence {
     Off,
 }
 
+#[cfg(target_os = "linux")]
+pub use super::systemd::{schedule as apply, schedule_path as plist_path, scheduled as current};
+
 /// Where the agent definition lives.
+#[cfg(not(target_os = "linux"))]
 pub fn plist_path() -> PathBuf {
     fsx::home_join(&format!("Library/LaunchAgents/{LABEL}.plist"))
 }
@@ -124,6 +130,7 @@ pub(crate) fn escape(text: &str) -> String {
 }
 
 /// Installs, replaces or removes the schedule.
+#[cfg(not(target_os = "linux"))]
 pub fn apply(cadence: Cadence, targets: &[Target], hour: u32, ctx: &Ctx) -> Outcome {
     let action = match cadence {
         Cadence::Off => "Scheduled cleanup removed".to_string(),
@@ -200,6 +207,7 @@ pub fn apply(cadence: Cadence, targets: &[Target], hour: u32, ctx: &Ctx) -> Outc
 }
 
 /// What is scheduled right now, if anything.
+#[cfg(not(target_os = "linux"))]
 pub fn current() -> Option<String> {
     let text = std::fs::read_to_string(plist_path()).ok()?;
 

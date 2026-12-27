@@ -28,7 +28,7 @@ pub(super) fn apps(ctx: &Ctx, top: usize, unused: Option<u64>) -> bool {
         },
         |_, (bundle, _)| {
             if let Ok(mut bar) = progress.lock() {
-                bar.advance(&bundle.file_stem().unwrap_or_default().to_string_lossy());
+                bar.advance(&scan::app_name(bundle));
             }
         },
     );
@@ -105,6 +105,13 @@ pub(super) fn apps(ctx: &Ctx, top: usize, unused: Option<u64>) -> bool {
 
 // ── dormant downloads ───────────────────────────────────────────────────────
 
+fn downloads_dir() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    return crate::task::linux::user_dir("DOWNLOAD", "Downloads");
+    #[cfg(not(target_os = "linux"))]
+    fsx::home_join("Downloads")
+}
+
 pub(super) fn downloads(
     ctx: &Ctx,
     older_than: u64,
@@ -114,14 +121,18 @@ pub(super) fn downloads(
     top: usize,
 ) -> bool {
     let p = &ctx.printer;
-    let root = path.unwrap_or_else(|| fsx::home_join("Downloads"));
+    let root = path.unwrap_or_else(downloads_dir);
 
     if !root.is_dir() {
         p.error(format!("{} is not a directory", root.display()));
         return false;
     }
 
-    let progress = std::sync::Mutex::new(p.spinner("Asking Spotlight"));
+    let progress = std::sync::Mutex::new(p.spinner(if cfg!(target_os = "linux") {
+        "Reading dates"
+    } else {
+        "Asking Spotlight"
+    }));
     let mut found = scan::dormant(&root, older_than, !all_types, &|seen, path| {
         if let Ok(mut bar) = progress.lock() {
             bar.done_count(seen);
@@ -170,7 +181,7 @@ pub(super) fn downloads(
         if older_than != 180 {
             command.push_str(&format!(" -o {older_than}"));
         }
-        if root != fsx::home_join("Downloads") {
+        if root != downloads_dir() {
             command.push_str(&format!(" -p '{}'", root.display()));
         }
         if all_types {

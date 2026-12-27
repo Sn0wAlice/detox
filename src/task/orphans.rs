@@ -11,6 +11,8 @@
 //! an identifier related to an installed one — a helper, a framework, an
 //! extension — is treated as installed.
 
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -91,6 +93,17 @@ pub struct Leftover {
 /// or `/Applications/Setapp/Foo.app` count, which is what keeps Setapp and the
 /// Apple utilities from looking uninstalled.
 pub fn installed(progress: &mut impl FnMut(&str)) -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    return super::linux_apps::known()
+        .into_iter()
+        .inspect(|name| progress(name))
+        .collect();
+    #[cfg(not(target_os = "linux"))]
+    installed_bundles(progress)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn installed_bundles(progress: &mut impl FnMut(&str)) -> Vec<String> {
     let mut roots: Vec<(PathBuf, usize)> = APP_ROOTS
         .iter()
         .map(|(path, depth)| (PathBuf::from(path), *depth))
@@ -170,6 +183,15 @@ fn collect_bundles(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
 
 /// Reads `CFBundleIdentifier` out of a bundle, binary plist or not.
 pub fn bundle_id(bundle: &Path) -> Option<String> {
+    // Its name is all a Linux application has.
+    #[cfg(target_os = "linux")]
+    return Some(super::linux_apps::name(bundle));
+    #[cfg(not(target_os = "linux"))]
+    plist_id(bundle)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn plist_id(bundle: &Path) -> Option<String> {
     let plist = bundle.join("Contents/Info.plist");
     let bytes = std::fs::read(&plist).ok()?;
     // Most are XML, and reading one key out of those costs nothing; `plutil`
@@ -322,6 +344,12 @@ fn vendor_of(id: &str) -> Option<&str> {
 }
 
 /// Finds everything left behind by applications that are gone.
+#[cfg(target_os = "linux")]
+pub fn find(_: &[String], progress: &mut impl FnMut(&str)) -> Vec<Leftover> {
+    super::linux_apps::leftovers(progress)
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn find(installed_ids: &[String], progress: &mut impl FnMut(&str)) -> Vec<Leftover> {
     let mut grouped: BTreeMap<String, Vec<Item>> = BTreeMap::new();
     let mut sizer = fsx::Sizer::new();
