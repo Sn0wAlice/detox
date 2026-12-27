@@ -1062,10 +1062,10 @@ fn ds_store_files() -> (Vec<(PathBuf, u64)>, usize) {
     };
     let wanted = |name: &std::ffi::OsStr| name == ".DS_Store";
     let sizer = fsx::walk_files(&fsx::home(), 12, &prune, &wanted, &|path, size| {
-        if path.file_name().is_some_and(|name| name == ".DS_Store") {
-            if let Ok(mut found) = files.lock() {
-                found.push((path.to_path_buf(), size));
-            }
+        if path.file_name().is_some_and(|name| name == ".DS_Store")
+            && let Ok(mut found) = files.lock()
+        {
+            found.push((path.to_path_buf(), size));
         }
     });
 

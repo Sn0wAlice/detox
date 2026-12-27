@@ -132,18 +132,19 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
             ));
         }
     }
-    if let Some(heaviest) = snapshot.groups.iter().find(|g| !g.system) {
-        if machine.memory.total > 0 && heaviest.bytes * 100 / machine.memory.total >= 15 {
-            found.push(finding(
-                Level::Info,
-                format!(
-                    "{} alone holds {}",
-                    heaviest.name,
-                    format::size(heaviest.bytes)
-                ),
-                Some("detox ram --quit"),
-            ));
-        }
+    if let Some(heaviest) = snapshot.groups.iter().find(|g| !g.system)
+        && machine.memory.total > 0
+        && heaviest.bytes * 100 / machine.memory.total >= 15
+    {
+        found.push(finding(
+            Level::Info,
+            format!(
+                "{} alone holds {}",
+                heaviest.name,
+                format::size(heaviest.bytes)
+            ),
+            Some("detox ram --quit"),
+        ));
     }
 
     if !fsx::has_full_disk_access() {
@@ -154,17 +155,17 @@ pub fn check(machine: &Machine, snapshot: &ram::Snapshot, dev: &[ram::DevProcess
         ));
     }
 
-    if let Some(battery) = &machine.battery {
-        if battery.health_percent < 80 {
-            found.push(finding(
-                Level::Warn,
-                format!(
-                    "battery at {}% of its design capacity ({} cycles): service is recommended",
-                    battery.health_percent, battery.cycles
-                ),
-                None,
-            ));
-        }
+    if let Some(battery) = &machine.battery
+        && battery.health_percent < 80
+    {
+        found.push(finding(
+            Level::Warn,
+            format!(
+                "battery at {}% of its design capacity ({} cycles): service is recommended",
+                battery.health_percent, battery.cycles
+            ),
+            None,
+        ));
     }
 
     found.sort_by_key(|f| f.level);

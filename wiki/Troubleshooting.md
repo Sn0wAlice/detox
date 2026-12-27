@@ -37,7 +37,7 @@ It is not installed or, for Docker, not running. The reason is printed.
 
 ### An unknown command, or no menu
 
-You probably have version 1.1.2, the old `detox-mac`. See
+You probably have version 1.1.2 or earlier, the old `detox-mac`. See
 [Installation](Installation.md).
 
 ### Something else

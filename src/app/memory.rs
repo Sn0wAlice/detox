@@ -275,14 +275,12 @@ pub(super) fn render_process(
     };
     let child_prefix = format!("{prefix}{continuation}");
 
-    if !short {
-        if let Some(arguments) = process_arguments(process) {
-            p.info(format!(
-                "{child_prefix}{:>12}{}",
-                "",
-                p.dim(&format::truncate(&arguments, 88))
-            ));
-        }
+    if !short && let Some(arguments) = process_arguments(process) {
+        p.info(format!(
+            "{child_prefix}{:>12}{}",
+            "",
+            p.dim(&format::truncate(&arguments, 88))
+        ));
     }
 
     let kids = children.get(&process.pid).map(Vec::as_slice).unwrap_or(&[]);

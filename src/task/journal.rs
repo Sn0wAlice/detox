@@ -191,13 +191,13 @@ pub fn undo(run: &Run, dry_run: bool) -> Restored {
             continue;
         }
 
-        if let Some(parent) = entry.from.parent() {
-            if let Err(err) = std::fs::create_dir_all(parent) {
-                result
-                    .errors
-                    .push(format!("{}: {err}", format::tilde(parent)));
-                continue;
-            }
+        if let Some(parent) = entry.from.parent()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            result
+                .errors
+                .push(format!("{}: {err}", format::tilde(parent)));
+            continue;
         }
 
         match std::fs::rename(&entry.to, &entry.from) {

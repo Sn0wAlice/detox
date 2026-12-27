@@ -100,16 +100,16 @@ pub fn large_files(
         let count = seen.fetch_add(1, Ordering::Relaxed) + 1;
         progress(count, path);
 
-        if size >= min_size {
-            if let Ok(mut found) = files.lock() {
-                found.push(Entry {
-                    name: format::tilde(path),
-                    path: path.to_path_buf(),
-                    bytes: size,
-                    unused_days: None,
-                    evidence: None,
-                });
-            }
+        if size >= min_size
+            && let Ok(mut found) = files.lock()
+        {
+            found.push(Entry {
+                name: format::tilde(path),
+                path: path.to_path_buf(),
+                bytes: size,
+                unused_days: None,
+                evidence: None,
+            });
         }
     });
 

@@ -179,7 +179,7 @@ fn draw(frame: &mut Frame, t: Theme, targets: &[Target], lanes: &[State], clock:
         .iter()
         .map(|state| match state {
             State::Waiting => Span::styled("□ ", t.fg(FAINT + 4)),
-            State::Running { .. } if tick / 6 % 2 == 0 => Span::styled("▣ ", t.fg(BLUE)),
+            State::Running { .. } if (tick / 6).is_multiple_of(2) => Span::styled("▣ ", t.fg(BLUE)),
             State::Running { .. } => Span::styled("□ ", t.fg(BLUE)),
             State::Done { found, .. } => {
                 let (square, _, color) = found.mark();

@@ -20,11 +20,23 @@ cargo install --path .
 
 ## From a release
 
-The [releases](https://github.com/Sn0wAlice/detox/releases) hold macOS archives
-for Apple silicon (`aarch64`) and Intel (`x86_64`), each with its SHA-256.
+The [releases](https://github.com/Sn0wAlice/detox/releases) hold macOS archives,
+each with its SHA-256. In a terminal:
 
-> Version 1.1.2 and earlier are the old `detox-mac`: no menu, no `doctor`, no
-> `top`, no `storage`. Until a newer release is out, install from source.
+```bash
+V=1.2.0 A=aarch64     # A=x86_64 on an Intel Mac
+curl -fLO "https://github.com/Sn0wAlice/detox/releases/download/v$V/detox-$V-$A-apple-darwin.tar.gz"
+curl -fLO "https://github.com/Sn0wAlice/detox/releases/download/v$V/detox-$V-$A-apple-darwin.tar.gz.sha256"
+shasum -a 256 -c "detox-$V-$A-apple-darwin.tar.gz.sha256"
+tar -xzf "detox-$V-$A-apple-darwin.tar.gz"
+sudo mkdir -p /usr/local/bin && sudo mv detox /usr/local/bin/
+```
+
+The program is not signed by Apple. Downloaded with a browser instead of `curl`,
+macOS may refuse to open it.
+
+> Version 1.1.2 and earlier are the old `detox-mac`: no `doctor`, no `top`, no
+> `storage`.
 
 ## Full Disk Access (macOS)
 

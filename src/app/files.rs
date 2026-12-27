@@ -499,10 +499,8 @@ pub(super) fn dev_residue(
         ));
         for (index, entry) in residue.iter().take(LISTED).enumerate() {
             render_numbered_residue(p, index + 1, entry);
-            if native {
-                if let Some(command) = dev::planned_command(entry) {
-                    p.item(p.dim(&format!("via {command}")));
-                }
+            if native && let Some(command) = dev::planned_command(entry) {
+                p.item(p.dim(&format!("via {command}")));
             }
         }
         if residue.len() > LISTED {

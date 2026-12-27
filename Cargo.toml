@@ -1,8 +1,8 @@
 [package]
 name = "detox"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "See what fills your machine, clean it, and take it back: disk, memory and startup agents from the terminal."
 authors = ["Sn0wAlice"]
 license = "GPL-3.0-or-later"

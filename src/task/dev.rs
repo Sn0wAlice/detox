@@ -273,10 +273,10 @@ fn visit(
                 continue;
             }
             let path = dir.join(artifact);
-            if let Some(required) = rule.confirm {
-                if !path.join(required).exists() {
-                    continue;
-                }
+            if let Some(required) = rule.confirm
+                && !path.join(required).exists()
+            {
+                continue;
             }
 
             claimed.push((*artifact).to_string());

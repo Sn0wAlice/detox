@@ -165,7 +165,7 @@ pub fn dots(values: &[f64], width: usize, rows: usize) -> Vec<String> {
         let level = ((value.clamp(0.0, 1.0) * height as f64).round() as usize).max(1);
         for up in 0..level {
             // The edge is solid, what is under it is every other dot.
-            if up + 1 == level || (x + up) % 2 == 0 {
+            if up + 1 == level || (x + up).is_multiple_of(2) {
                 let y = height - 1 - up;
                 cells[y / 4][x / 2] |= BITS[x % 2][y % 4];
             }

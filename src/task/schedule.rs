@@ -178,10 +178,10 @@ pub fn apply(cadence: Cadence, targets: &[Target], hour: u32, ctx: &Ctx) -> Outc
             .with(format::tilde(&path));
     }
 
-    if let Some(parent) = path.parent() {
-        if let Err(err) = std::fs::create_dir_all(parent) {
-            return Outcome::failed(action, format!("{}: {err}", format::tilde(parent)));
-        }
+    if let Some(parent) = path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        return Outcome::failed(action, format!("{}: {err}", format::tilde(parent)));
     }
     // Replacing a schedule means unloading the old one first.
     let _ = cmd::run("launchctl", &["unload", "-w", &path.to_string_lossy()]);
