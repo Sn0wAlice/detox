@@ -75,21 +75,16 @@ jobs:
           $exe = Resolve-Path target/release/detox.exe
           $shell = New-Object -ComObject WScript.Shell
           New-Item -ItemType Directory -Force shots | Out-Null
-          $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
-          "terminal: $(if ($wt) { 'Windows Terminal' } else { 'conhost' })"
 
           # Name, what is typed on the home screen, seconds to measure.
           foreach ($shot in @(@('home', '', 0), @('scan', 'scan{ENTER}', 25), @('storage', 'storage{ENTER}', 40))) {
             $name, $keys, $wait = $shot
-            if ($wt) { Start-Process wt.exe "--maximized new-tab `"$exe`"" }
-            else { Start-Process conhost.exe "`"$exe`"" -WindowStyle Maximized }
+            $title = "detox-$name"
+            Start-Process wt.exe "-w new --maximized new-tab --title $title --suppressApplicationTitle `"$exe`""
             Start-Sleep 8
 
             if (-not (Get-Process detox -ErrorAction SilentlyContinue)) { throw "${name}: detox is not running" }
-            $window = Get-Process detox, WindowsTerminal -ErrorAction SilentlyContinue |
-              Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
-            if (-not $window) { throw "${name}: no terminal window" }
-            "${name}: in front: $($shell.AppActivate($window.Id))"
+            if (-not $shell.AppActivate($title)) { throw "${name}: its window is not in front" }
             Start-Sleep 1
             if ($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
             Start-Sleep $wait
@@ -100,7 +95,8 @@ jobs:
             $pen.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
             $image.Save("$PWD/shots/$name.png")
             "${name}: $($area.Width)x$($area.Height)"
-            Get-Process detox, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+            # Only detox: the runner itself lives in Windows Terminal.
+            Stop-Process -Name detox -Force
             Start-Sleep 2
           }
 
