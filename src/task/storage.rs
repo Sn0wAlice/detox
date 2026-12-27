@@ -122,6 +122,34 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Not a check, a stopwatch for this machine:
+    /// `cargo test --release time_every_category -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the whole disk"]
+    fn time_every_category() {
+        // The first one again at the end, now that the system has it in cache.
+        let mut all = categories();
+        all.extend(categories().into_iter().take(1));
+        for category in all {
+            let (kids, _) = children(&category.roots);
+            let paths: Vec<PathBuf> = kids.into_iter().map(|kid| kid.path).collect();
+            let start = std::time::Instant::now();
+            let first = std::sync::OnceLock::new();
+            let (sizes, sizer) = crate::sys::fsx::measure_each_with(&paths, &|_, _| {
+                first.get_or_init(|| start.elapsed());
+            });
+            println!(
+                "{:<16} {:>7.1} s, first size after {:>5.1} s, {:>10}, {} entries, {} refused",
+                category.name,
+                start.elapsed().as_secs_f64(),
+                first.get().copied().unwrap_or_default().as_secs_f64(),
+                crate::format::size(sizes.iter().sum()),
+                paths.len(),
+                sizer.denied,
+            );
+        }
+    }
+
     #[test]
     fn categories_never_share_a_folder() {
         let all: Vec<PathBuf> = categories().into_iter().flat_map(|c| c.roots).collect();

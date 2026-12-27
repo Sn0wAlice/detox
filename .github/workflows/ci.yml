@@ -64,6 +64,21 @@ jobs:
           name: detox-windows
           path: target/release/detox.exe
 
+      # Next to robocopy, which only lists: is a slow disk to blame, or detox?
+      # detox goes first, on a cold cache, then once more on a warm one.
+      - name: Time the storage view
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          cargo test --locked time_every_category -- --ignored --nocapture
+          foreach ($dir in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+            $time = Measure-Command { $script:out = robocopy $dir "$env:TEMP\none" /L /E /XJ /R:0 /W:0 /MT:8 /BYTES /NFL /NDL /NJH }
+            "robocopy ${dir}: $([math]::Round($time.TotalSeconds, 1)) s"
+            $out | Select-String 'Files|Dirs|Bytes'
+          }
+          exit 0
+
       # The real terminal, not the test backend. The runner's desktop is not
       # ours to rely on: a missed picture must not fail the build.
       - name: Take pictures of the screens

@@ -15,6 +15,7 @@ use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::config::Excludes;
@@ -264,45 +265,74 @@ pub fn measure_all(roots: &[PathBuf]) -> (u64, Sizer) {
 /// figures still add up to a total that does not count a hard-linked file
 /// twice.
 pub fn measure_each(roots: &[PathBuf]) -> (Vec<u64>, Sizer) {
+    measure_each_with(roots, &|_, _| {})
+}
+
+/// `measure_each`, telling `done` the index and size of each tree as soon as
+/// its last directory is read, from whichever thread read it.
+pub fn measure_each_with(
+    roots: &[PathBuf],
+    done: &(dyn Fn(usize, u64) + Sync),
+) -> (Vec<u64>, Sizer) {
     let mut sizer = Sizer::new();
-    let count = roots.len();
-    let mut totals = vec![0u64; count];
+    // Bytes found, and directories still to read, for each root.
+    let trees: Vec<(AtomicU64, AtomicUsize)> = roots.iter().map(|_| Default::default()).collect();
 
     // Only directories go on the pile; a root that is a file or a link is
     // counted here and now.
     let mut seed = Vec::new();
     for (index, path) in roots.iter().enumerate() {
         match fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_dir() => seed.push((path.clone(), index)),
-            Ok(meta) => totals[index] += sizer.count_file(path, &meta),
-            Err(err) => sizer.note(path, &err),
+            Ok(meta) if meta.is_dir() => {
+                trees[index].1.store(1, Ordering::Relaxed);
+                seed.push((path.clone(), index));
+                continue;
+            }
+            Ok(meta) => {
+                let bytes = sizer.count_file(path, &meta);
+                trees[index].0.store(bytes, Ordering::Relaxed);
+                done(index, bytes);
+            }
+            Err(err) => {
+                sizer.note(path, &err);
+                done(index, 0);
+            }
         }
     }
 
     let states = par::drain(
         seed,
-        || (sizer.fork(), vec![0u64; count]),
-        |(worker, totals), (dir, root), extra| match bulk::read_dir(&dir) {
-            Ok(entries) => {
-                for entry in entries {
-                    if entry.kind == bulk::Kind::Dir {
-                        extra.push((dir.join(&entry.name), root));
-                    } else {
-                        totals[root] += worker.count_entry(&entry);
+        || sizer.fork(),
+        |worker, (dir, root), extra| {
+            let (bytes, pending) = &trees[root];
+            match bulk::read_dir(&dir) {
+                Ok(entries) => {
+                    let mut found = 0;
+                    for entry in entries {
+                        if entry.kind == bulk::Kind::Dir {
+                            extra.push((dir.join(&entry.name), root));
+                        } else {
+                            found += worker.count_entry(&entry);
+                        }
                     }
+                    bytes.fetch_add(found, Ordering::Relaxed);
                 }
+                Err(err) => worker.note(&dir, &err),
             }
-            Err(err) => worker.note(&dir, &err),
+            // Its subdirectories join the count before it leaves it: zero can
+            // only mean that the whole tree was read.
+            pending.fetch_add(extra.len(), Ordering::Relaxed);
+            if pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+                done(root, bytes.load(Ordering::Relaxed));
+            }
         },
     );
 
-    for (worker, partial) in states {
-        for (index, bytes) in partial.into_iter().enumerate() {
-            totals[index] += bytes;
-        }
+    for worker in states {
         sizer.absorb(worker);
     }
-    (totals, sizer)
+    let totals = trees.into_iter().map(|(bytes, _)| bytes.into_inner());
+    (totals.collect(), sizer)
 }
 
 /// Measures a single tree.
@@ -704,6 +734,28 @@ mod tests {
         assert!(measured >= 15);
         assert_eq!(measured % 512, 0);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_tree_is_announced_once_with_its_final_size() {
+        let base = std::env::temp_dir().join(format!("detox-each-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("deep/a/b/c")).unwrap();
+        fs::create_dir_all(base.join("empty")).unwrap();
+        for file in ["file", "deep/one", "deep/a/two", "deep/a/b/c/three"] {
+            fs::write(base.join(file), vec![1u8; 20_000]).unwrap();
+        }
+        let roots = ["deep", "empty", "file", "missing"].map(|name| base.join(name));
+
+        let told = std::sync::Mutex::new(Vec::new());
+        let (sizes, _) = measure_each_with(&roots, &|index, bytes| {
+            told.lock().unwrap().push((index, bytes));
+        });
+        let mut told = told.into_inner().unwrap();
+        told.sort_unstable();
+        assert_eq!(told, sizes.iter().copied().enumerate().collect::<Vec<_>>());
+        assert!(sizes[0] >= 60_000 && sizes[2] >= 20_000, "{sizes:?}");
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

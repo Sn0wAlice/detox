@@ -60,6 +60,24 @@ struct Cat {
     denied: usize,
 }
 
+impl Cat {
+    /// What its measured entries add up to.
+    fn known(&self) -> u64 {
+        let items = self.items.iter().flatten();
+        items.filter_map(|item| item.bytes).sum()
+    }
+
+    /// The figure to show: nothing before something was found.
+    fn figure(&self) -> Option<u64> {
+        (self.total.is_some() || self.shown > 0.0).then_some(self.shown as u64)
+    }
+
+    /// Still being measured, or partly refused.
+    fn at_least(&self) -> bool {
+        self.total.is_none() || self.denied > 0
+    }
+}
+
 enum Msg {
     Listed {
         cat: usize,
@@ -67,10 +85,17 @@ enum Msg {
         items: Vec<Item>,
         denied: usize,
     },
+    /// One entry of a listing is measured.
     Sized {
         cat: usize,
         parent: Option<PathBuf>,
-        sizes: HashMap<PathBuf, u64>,
+        path: PathBuf,
+        bytes: u64,
+    },
+    /// All of them are.
+    Measured {
+        cat: usize,
+        parent: Option<PathBuf>,
         denied: usize,
     },
     Done,
@@ -127,6 +152,8 @@ struct App<'a> {
     confirm: Option<Vec<(usize, PathBuf)>>,
     status: Option<String>,
     tx: Sender<Msg>,
+    /// Sizes received and not on screen yet, by listing.
+    sized: HashMap<(usize, Option<PathBuf>), HashMap<PathBuf, u64>>,
     theme: Theme,
 }
 
@@ -188,6 +215,7 @@ pub fn storage(ctx: &Ctx) -> bool {
         confirm: None,
         status: None,
         tx,
+        sized: HashMap::new(),
         theme: Theme(ctx.printer.colored()),
     };
 
@@ -204,7 +232,7 @@ pub fn storage(ctx: &Ctx) -> bool {
 }
 
 /// Lists some folders, sends the listing, then measures each entry and sends
-/// the sizes: the names show up at once, the figures when they are known.
+/// its size: the names show up at once, each figure as soon as it is known.
 fn explore(tx: &Sender<Msg>, cat: usize, parent: Option<PathBuf>, roots: &[PathBuf]) {
     let (kids, denied) = storage::children(roots);
     let paths: Vec<PathBuf> = kids.iter().map(|k| k.path.clone()).collect();
@@ -224,11 +252,17 @@ fn explore(tx: &Sender<Msg>, cat: usize, parent: Option<PathBuf>, roots: &[PathB
         items,
         denied,
     });
-    let (sizes, sizer) = fsx::measure_each(&paths);
-    let _ = tx.send(Msg::Sized {
+    let (_, sizer) = fsx::measure_each_with(&paths, &|index, bytes| {
+        let _ = tx.send(Msg::Sized {
+            cat,
+            parent: parent.clone(),
+            path: paths[index].clone(),
+            bytes,
+        });
+    });
+    let _ = tx.send(Msg::Measured {
         cat,
         parent,
-        sizes: paths.into_iter().zip(sizes).collect(),
         denied: sizer.denied,
     });
 }
@@ -426,6 +460,7 @@ impl App<'_> {
                 changed = true;
             }
             if changed {
+                self.settle();
                 if let Some(path) = kept
                     && let Some(i) = self.rows().iter().position(|r| r.item.path == path)
                 {
@@ -485,22 +520,39 @@ impl App<'_> {
             Msg::Sized {
                 cat,
                 parent,
-                sizes,
+                path,
+                bytes,
+            } => {
+                let sizes = self.sized.entry((cat, parent)).or_default();
+                sizes.insert(path, bytes);
+            }
+            Msg::Measured {
+                cat,
+                parent,
                 denied,
             } => {
-                let c = &mut self.cats[cat];
+                self.settle();
                 if parent.is_none() {
+                    let c = &mut self.cats[cat];
                     c.denied += denied;
-                    c.total = Some(sizes.values().sum());
+                    // What went to the trash meanwhile is off the list.
+                    c.total = Some(c.known());
                 }
-                if let Some(list) = list_mut(c, parent.as_deref()) {
-                    for item in list.iter_mut() {
-                        if let Some(bytes) = sizes.get(&item.path) {
-                            item.bytes = Some(*bytes);
-                        }
+            }
+        }
+    }
+
+    /// Puts the sizes received on their rows, the largest first. Once for all
+    /// of them: a folder of thousands of files sends as many.
+    fn settle(&mut self) {
+        for ((cat, parent), sizes) in self.sized.drain() {
+            if let Some(list) = list_mut(&mut self.cats[cat], parent.as_deref()) {
+                for item in list.iter_mut() {
+                    if let Some(bytes) = sizes.get(&item.path) {
+                        item.bytes = Some(*bytes);
                     }
-                    list.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
                 }
+                list.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
             }
         }
     }
@@ -509,7 +561,7 @@ impl App<'_> {
     /// they arrive, and down when something goes to the trash.
     fn animate(&mut self) {
         for cat in &mut self.cats {
-            let target = cat.total.unwrap_or(0) as f64;
+            let target = cat.total.unwrap_or_else(|| cat.known()) as f64;
             let gap = target - cat.shown;
             cat.shown = if gap.abs() < 1e6 {
                 target
@@ -1143,7 +1195,6 @@ impl App<'_> {
         for (i, cat) in self.cats.iter().enumerate() {
             let here = i == self.cat;
             let marked = self.marked.iter().filter(|(c, _)| *c == i).count();
-            let shown = cat.total.map(|_| cat.shown as u64);
             let mut spans = vec![
                 Span::styled(if here { "▌ " } else { "  " }, self.fg(cat.color)),
                 Span::styled("■ ", self.fg(cat.color)),
@@ -1152,11 +1203,11 @@ impl App<'_> {
                     if here { bold() } else { Style::new() },
                 ),
                 Span::styled(
-                    format!("{:>10} ", self.size_label(shown, cat.denied > 0)),
+                    format!("{:>10} ", self.size_label(cat.figure(), cat.at_least())),
                     self.fg(if cat.total.is_some() { BRIGHT } else { GREY }),
                 ),
             ];
-            let fraction = (largest > 0.0 && cat.total.is_some()).then_some(cat.shown / largest);
+            let fraction = (largest > 0.0 && cat.figure().is_some()).then_some(cat.shown / largest);
             spans.extend(self.theme.bar(fraction, 6, cat.color));
             if marked > 0 {
                 spans.push(Span::styled(format!(" ●{marked}"), self.fg(cat.color)));
@@ -1209,7 +1260,7 @@ impl App<'_> {
         let mut head = vec![
             Span::styled(cat.name, self.fg(cat.color).add_modifier(Modifier::BOLD)),
             Span::raw("  "),
-            Span::raw(self.size_label(cat.total.map(|_| cat.shown as u64), cat.denied > 0)),
+            Span::raw(self.size_label(cat.figure(), cat.at_least())),
         ];
         if let (Some(t), Some(d)) = (cat.total, &self.disk)
             && let Some(f) = share(t, Some(d.total))
